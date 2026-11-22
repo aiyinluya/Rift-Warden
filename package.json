@@ -26,7 +26,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node tests/visual-test.mjs && node tests/menu-test.mjs && node tests/shop-test.mjs && node tests/boss-test.mjs && node tests/evolve-test.mjs && node tests/runstate-test.mjs && node tests/flow-test.mjs && node tests/boss-skills-test.mjs && node tests/world-test.mjs && node tests/click-test.mjs",
+    "test": "node tests/visual-test.mjs && node tests/menu-test.mjs && node tests/shop-test.mjs && node tests/boss-test.mjs && node tests/evolve-test.mjs && node tests/runstate-test.mjs && node tests/flow-test.mjs && node tests/boss-skills-test.mjs && node tests/world-test.mjs && node tests/click-test.mjs && node tests/coop-test.mjs",
     "test:perf": "node tests/perf-test.mjs --stress",
     "test:profile": "node tests/profile-test.mjs",
     "test:prod": "node tests/prod-smoke.mjs",

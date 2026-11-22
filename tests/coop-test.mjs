@@ -56,13 +56,27 @@ st = await page.evaluate(() => window.__coopState());
 ok("p2_hp_dropped", st.p2.hp === st.p2.maxHp - 30);
 ok("p1_hp_untouched", st.p1.hp === st.p1.maxHp);
 
-// 5. 拉开距离 → 左右分屏
-await page.keyboard.down("ArrowRight");
-await page.waitForTimeout(3200);
-await page.keyboard.up("ArrowRight");
+// 5. 拉开距离 → 左右分屏（传送 P2，绕开随机地图与敌人干扰）
+await page.evaluate(() => window.__teleportP2(700, 0));
+await page.waitForTimeout(400);
 st = await page.evaluate(() => window.__coopState());
 ok("split_when_far", st.split === true && st.p2.x - st.p1.x >= 480);
 await page.screenshot({ path: "tests/v-coop-split.png" });
+
+// 5b. 方向键仍能移动 P2（分屏下）
+const p2x1 = st.p2.x;
+await page.keyboard.down("ArrowRight");
+await page.waitForTimeout(500);
+await page.keyboard.up("ArrowRight");
+st = await page.evaluate(() => window.__coopState());
+ok("p2_moves_in_split", st.p2.x > p2x1 + 40);
+
+// 5c. 传送回 P1 身边 → 合并
+await page.evaluate(() => window.__teleportP2(-900, 0));
+await page.waitForTimeout(400);
+st = await page.evaluate(() => window.__coopState());
+ok("merge_when_close", st.split === false);
+await page.screenshot({ path: "tests/v-coop-merged.png" });
 
 // 6. P1 倒下 → 镜头合并到 P2，游戏未结束
 await page.evaluate(() => window.__killPlayer("p1"));

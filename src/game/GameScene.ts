@@ -277,6 +277,9 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     if (this.coop) {
       this.cam2 = this.cameras.add(0, 0, GAME_WIDTH, GAME_HEIGHT, false, "p2cam");
       this.cam2.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+      // 出生时两人并肩 → 合并态：P2 视口必须立即可见关闭。
+      // 否则 cam2 以全屏视口停在 (0,0) 盖住主相机——玩家与 HUD 全部"消失"。
+      this.cam2.setVisible(false);
       // 分屏分隔线：只在左右分屏时可见
       this.splitLine = this.add
         .rectangle(GAME_WIDTH / 2 - 1, 0, 2, GAME_HEIGHT, 0x0a0e1e, 0.92)
@@ -419,6 +422,13 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
       window.__damageP2 = (n: number) => {
         if (!this.p2 || this.p2Down) return;
         this.damagePlayer(n, "p2");
+      };
+      window.__teleportP2 = (dx: number, dy: number) => {
+        if (!this.p2 || this.p2Down) return;
+        this.p2.setPosition(
+          Phaser.Math.Clamp(this.p2.x + dx, 24, WORLD_WIDTH - 24),
+          Phaser.Math.Clamp(this.p2.y + dy, 24, WORLD_HEIGHT - 24),
+        );
       };
       window.__coopState = () => ({
         enabled: this.coop,

@@ -91,10 +91,14 @@ export class MenuScene extends Phaser.Scene {
       (window as unknown as Record<string, unknown>).__menuHit = () => {
         const p = this.input.activePointer;
         const over = this.input.manager.hitTest(p, inputList(), this.cameras.main);
-        return { over: over.map((o) =>
-          (o as Phaser.GameObjects.Shape).getData?.("dbg") ??
-          (o as unknown as { texture?: { key?: string } }).texture?.key ??
-          o.constructor?.name) };
+        return { over: over.map((o) => ({
+          key: (o as unknown as { texture?: { key?: string } }).texture?.key ?? o.constructor?.name,
+          x: Math.round((o as unknown as { x: number }).x),
+          y: Math.round((o as unknown as { y: number }).y),
+          w: Math.round((o as unknown as { displayWidth: number }).displayWidth ?? 0),
+          h: Math.round((o as unknown as { displayHeight: number }).displayHeight ?? 0),
+          visible: (o as unknown as { visible: boolean }).visible,
+        })) };
       };
     }
   }
@@ -344,7 +348,7 @@ export class MenuScene extends Phaser.Scene {
         [false, "单 人"],
         [true, "双 人 合 作"],
       ] as const).forEach(([on, label], i) => {
-        const x = px + (i - 1) * 190;
+        const x = px + (i - 0.5) * 192;
         const selected = coOn === on;
         const bg = this.add.rectangle(x, 152, 176, 34,
           selected ? 0x2a3a6e : 0x141b33, selected ? 1 : 0.85)
@@ -382,11 +386,11 @@ export class MenuScene extends Phaser.Scene {
         const x = px + (i - 1) * 142;
         const selected = current === cid;
         const cdef = CHARACTERS[cid];
-        const bg = this.add.rectangle(x, 168, 126, 56,
+        const bg = this.add.rectangle(x, 204, 126, 56,
           selected ? 0x2a3a6e : 0x141b33, selected ? 1 : 0.85)
           .setStrokeStyle(2, selected ? 0x9d8cff : 0x2f3c66);
-        const icon = this.add.image(x - 38, 168, `icon_${cdef.weapon}`).setScale(1.0);
-        const name = this.add.text(x + 18, 168, cdef.name,
+        const icon = this.add.image(x - 38, 204, `icon_${cdef.weapon}`).setScale(1.0);
+        const name = this.add.text(x + 18, 204, cdef.name,
           textStyle(16, selected ? "#ffffff" : PALETTE.textDim)).setOrigin(0.5);
         charC.add([bg, icon, name]);
         bg.setInteractive({ useHandCursor: true });

@@ -169,6 +169,8 @@ declare global {
     };
     /** 测试用：直接扣 P2 血量 */
     __damageP2?: (n: number) => void;
+    /** 测试用：相对位移 P2（分屏/合并断言用，绕开随机地图与敌人干扰） */
+    __teleportP2?: (dx: number, dy: number) => void;
     /** 测试用：拉满指定武器与对应被动，下一次升级必出进化，返回选项 id 顺序 */
     __forceEvolve?: (weaponId?: string) => string[];
     /** 测试用：暴露局内状态机以驱动纯逻辑边界 */
