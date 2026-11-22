@@ -188,6 +188,8 @@ declare global {
     __damageP2?: (n: number) => void;
     /** 测试用：暴露 P2 的独立成长状态（护甲/血量上限独立性断言） */
     __p2State?: () => unknown;
+    /** 测试用：在指定玩家脚下掉 n 颗经验宝石（走真实磁吸/拾取/归属链路） */
+    __dropGem?: (who?: "p1" | "p2", n?: number) => void;
     /** 测试用：给 P2 加经验（走 P2 自己的升级队列） */
     __grantXpP2?: (n: number) => void;
     /** 测试用：相对位移 P2（分屏/合并断言用，绕开随机地图与敌人干扰） */

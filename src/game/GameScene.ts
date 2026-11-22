@@ -262,16 +262,20 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     this.physics.add.overlap(this.player, this.enemies, (_p, e) =>
       this.onPlayerHit(e as Enemy),
     );
-    this.physics.add.overlap(this.player, this.pickups, (_p, k) =>
-      this.onPickup(k as Pickup, "p1"),
-    );
+    // 拾取归属由宝石的 owner（每帧更新的最近玩家）决定：宝石飞向主人的途中
+    // 穿过邻居的碰撞体时必须忽略，否则并肩刷怪时经验会被邻居抢走
+    this.physics.add.overlap(this.player, this.pickups, (_p, k) => {
+      const kk = k as Pickup;
+      if ((kk.owner ?? "p1") === "p1") this.onPickup(kk, "p1");
+    });
     if (this.p2) {
       this.physics.add.overlap(this.p2, this.enemies, (_p, e) =>
         this.onPlayerHit(e as Enemy, "p2"),
       );
-      this.physics.add.overlap(this.p2, this.pickups, (_p, k) =>
-        this.onPickup(k as Pickup, "p2"),
-      );
+      this.physics.add.overlap(this.p2, this.pickups, (_p, k) => {
+        const kk = k as Pickup;
+        if (kk.owner === "p2") this.onPickup(kk, "p2");
+      });
       this.physics.add.collider(this.p2, this.worldProps.solidGroup);
     }
     // 大世界固体：玩家/敌人被石柱与未碎水晶阻挡，投射物命中被吞或打碎水晶
@@ -458,6 +462,19 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
       };
       // 测试用：暴露 P2 的独立成长状态（护甲/血量上限独立性断言）
       window.__p2State = () => this.p2State;
+      // 测试用：在指定玩家脚下掉 n 颗经验宝石（走真实磁吸/拾取/归属链路）
+      window.__dropGem = (who: "p1" | "p2" = "p1", n: number = 1) => {
+        const pl = who === "p1" ? this.player : this.p2;
+        if (!pl) return;
+        for (let i = 0; i < n; i++) {
+          this.dropPickup(
+            pl.x + Phaser.Math.Between(-36, 36),
+            pl.y + Phaser.Math.Between(-36, 36),
+            "gem",
+            3,
+          );
+        }
+      };
       window.__teleportP2 = (dx: number, dy: number) => {
         if (!this.p2 || this.p2Down) return;
         this.p2.setPosition(
@@ -1291,10 +1308,12 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     }
     const choices = owner.rollChoices(3);
     if (choices.length === 0) {
-      // 该玩家卡池已空（全满）：清掉它的队列，转给另一位
+      // 该玩家卡池已空（全满）：只清它自己的队列。
+      // 此前误减"另一位玩家的待升级数"，会吞掉对方的升级卡——
+      // 表现就是一方全满后，另一方从此再也弹不出升级卡。
+      this.pendingLevelUps =
+        Math.max(0, this.pendingLevelUps - (this.pendingBy.get(who) ?? 0));
       this.pendingBy.set(who, 0);
-      this.pendingLevelUps -= this.pendingBy.get(who === "p1" ? "p2" : "p1") ?? 0;
-      this.pendingLevelUps = Math.max(0, this.pendingLevelUps);
       this.openNextLevelUp();
       return;
     }

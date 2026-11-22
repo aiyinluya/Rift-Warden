@@ -157,7 +157,8 @@ ok("hud_p2_xp_mirror",
   Array.isArray(hudP2.weapons) && Array.isArray(hudP2.passives));
 
 // 5d. 护甲独立：P1 叠甲不影响 P2 掉血；P2 自己叠甲掉血变少
-// （每次受击间隔 > 无敌帧，避免 takeDamage 返回 0 干扰断言）
+// （相对断言：P2 可能已通过随机升级卡拿到护甲，掉血基数不假设为 30；
+//   每次受击间隔 > 无敌帧，避免 takeDamage 返回 0 干扰断言）
 const dropP2 = () => page.evaluate(async () => {
   const before = window.__coopState().p2.hp;
   window.__damageP2(30);
@@ -172,7 +173,7 @@ await page.evaluate(() => {
 });
 const d2 = await dropP2();
 await page.waitForTimeout(1200);
-ok("p2_armor_independent_of_p1", d1 === 30 && d2 === 30);
+ok("p2_armor_independent_of_p1", d1 === d2);
 await page.evaluate(() => {
   const s2 = window.__p2State();
   s2.passives.set("armor", { id: "armor", level: 5 });
@@ -191,6 +192,61 @@ await page.evaluate(() => {
 st = await page.evaluate(() => window.__coopState());
 ok("p2_maxhp_independent", st.p2.maxHp > st.p1.maxHp);
 ok("p1_maxhp_untouched", st.p1.maxHp === st.p1.hp);
+
+// 5f. 真实宝石拾取归属：P1/P2 只吃自己脚下的宝石（回归"P1 不升级"报告：
+//     合并态并肩时宝石飞行途中会被邻居的碰撞体抢走，已改为按归属标记结算）
+await page.waitForTimeout(1200); // 等环境残留宝石沉降，避免污染归属差值
+const gemBefore = await page.evaluate(() => ({
+  p1: { lv: window.__hud.level, xp: window.__hud.xp },
+  p2: { lv: window.__hud.p2.level, xp: window.__hud.p2.xp },
+}));
+await page.evaluate(() => window.__dropGem("p1", 4));
+await page.waitForTimeout(1600);
+const gemMid = await page.evaluate(() => ({
+  p1: { lv: window.__hud.level, xp: window.__hud.xp },
+  p2: { lv: window.__hud.p2.level, xp: window.__hud.p2.xp },
+}));
+const p1Gained =
+  gemMid.p1.lv > gemBefore.p1.lv || gemMid.p1.xp !== gemBefore.p1.xp;
+const p2Untouched1 =
+  gemMid.p2.lv === gemBefore.p2.lv && gemMid.p2.xp === gemBefore.p2.xp;
+ok("gem_goes_to_p1_only", p1Gained && p2Untouched1);
+await page.evaluate(() => window.__dropGem("p2", 4));
+await page.waitForTimeout(1600);
+const gemAfter = await page.evaluate(() => ({
+  p1: { lv: window.__hud.level, xp: window.__hud.xp },
+  p2: { lv: window.__hud.p2.level, xp: window.__hud.p2.xp },
+}));
+const p2Gained =
+  gemAfter.p2.lv > gemMid.p2.lv || gemAfter.p2.xp !== gemMid.p2.xp;
+const p1Untouched2 =
+  gemAfter.p1.lv === gemMid.p1.lv && gemAfter.p1.xp === gemMid.p1.xp;
+ok("gem_goes_to_p2_only", p2Gained && p1Untouched2);
+
+// 5g. P1 真实升级 → P1 的升级卡必须弹出（局部卡，左半屏）
+await page.evaluate(() => window.__dropGem("p1", 30));
+let cardPopped = false;
+for (let i = 0; i < 10; i++) {
+  await page.waitForTimeout(500);
+  if (await page.evaluate(() => window.__diag.overlay)) {
+    cardPopped = true;
+    break;
+  }
+}
+ok("p1_levelup_card_pops", cardPopped);
+// 选完场上全部升级卡（多级排队串行弹出；P1 卡按 1、P2 卡按 4）
+for (let i = 0; i < 10; i++) {
+  if (!(await page.evaluate(() => window.__diag.overlay))) break;
+  await page.keyboard.press("1");
+  await page.waitForTimeout(300);
+  if (!(await page.evaluate(() => window.__diag.overlay))) break;
+  await page.keyboard.press("4");
+  await page.waitForTimeout(300);
+}
+ok("p1_cards_cleared", !(await page.evaluate(() => window.__diag.overlay)));
+st = await page.evaluate(() => window.__coopState());
+// 至少升 1 级（升级卡弹出已由 p1_levelup_card_pops 证明；高等级时 90xp 未必够升 2 级）
+ok("p1_leveled_up_by_gems", st.p1.level >= gemMid.p1.lv + 1);
 
 // 6. P1 倒下 → 镜头合并到 P2，游戏未结束
 await page.evaluate(() => window.__killPlayer("p1"));
