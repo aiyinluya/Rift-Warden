@@ -42,8 +42,9 @@ const inGame1 = await enterBattle();
 const base = (await readMeta()) ?? { gold: 0, runs: 0, victories: 0, bestKills: 0 };
 await page.evaluate(() => {
   const s = window.__state();
-  s.gold = 123;
   s.kills = 55;
+  // 局内金币统一走共享金币池（双人改造后 RunState.gold 不再参与结算）
+  window.__addGold(123);
   window.__winRun();
 });
 await page.waitForTimeout(800);
@@ -65,8 +66,7 @@ const winPersisted =
 const inGame2 = await enterBattle();
 const base2 = await readMeta();
 await page.evaluate(() => {
-  const s = window.__state();
-  s.gold = 40;
+  window.__addGold(40);
   window.__killPlayer();
 });
 await page.waitForTimeout(800);

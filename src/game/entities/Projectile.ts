@@ -13,6 +13,8 @@ export interface ProjectileConfig {
   lifeMs: number;
   boomerang?: boolean;
   scale?: number;
+  /** 伤害归属玩家：暴击率、暴伤、击杀吸血按各自成长状态结算（缺省视为 P1） */
+  owner?: "p1" | "p2";
   targetProvider: () => { x: number; y: number } | null;
 }
 

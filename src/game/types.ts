@@ -165,10 +165,21 @@ declare global {
       enabled: boolean;
       split: boolean;
       p1: { hp: number; maxHp: number; x: number; y: number; down: boolean };
-      p2: { hp: number; maxHp: number; x: number; y: number; down: boolean } | null;
+      p2: {
+      hp: number;
+      maxHp: number;
+      level: number;
+      x: number;
+      y: number;
+      down: boolean;
+    } | null;
     };
     /** 测试用：直接扣 P2 血量 */
     __damageP2?: (n: number) => void;
+    /** 测试用：暴露 P2 的独立成长状态（护甲/血量上限独立性断言） */
+    __p2State?: () => unknown;
+    /** 测试用：给 P2 加经验（走 P2 自己的升级队列） */
+    __grantXpP2?: (n: number) => void;
     /** 测试用：相对位移 P2（分屏/合并断言用，绕开随机地图与敌人干扰） */
     __teleportP2?: (dx: number, dy: number) => void;
     /** 测试用：拉满指定武器与对应被动，下一次升级必出进化，返回选项 id 顺序 */
@@ -180,6 +191,8 @@ declare global {
     /** 测试用：触发阵亡 / 胜利结算；双人模式下可指定击倒哪名玩家 */
     __killPlayer?: (who?: "p1" | "p2") => void;
     __winRun?: () => void;
+    /** 测试用：往共享金币池注入金币（局内金币统一走 sharedGold） */
+    __addGold?: (n: number) => void;
     /** 测试用：压力模式开关，人为拉高刷怪速率模拟后期 */
     __stress?: (on: boolean) => void;
     __frameMs?: number;

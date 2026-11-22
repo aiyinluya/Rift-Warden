@@ -63,13 +63,51 @@ st = await page.evaluate(() => window.__coopState());
 ok("split_when_far", st.split === true && st.p2.x - st.p1.x >= 480);
 await page.screenshot({ path: "tests/v-coop-split.png" });
 
-// 5b. 方向键仍能移动 P2（分屏下）
+// 5a. 分屏中弹升级卡 → 视口必须临时合并，卡片完整显示；选完恢复分屏
+await page.evaluate(() => window.__grantXp(60));
+await page.waitForTimeout(600);
+st = await page.evaluate(() => window.__coopState());
+ok("modal_merges_viewport", st.split === false);
+await page.screenshot({ path: "tests/v-coop-modal.png" });
+for (let i = 0; i < 6; i++) {
+  await page.keyboard.press("1");
+  await page.waitForTimeout(350);
+}
+st = await page.evaluate(() => window.__coopState());
+ok("split_restores_after_pick", st.split === true);
+
+// 5a-2. P2 独立升级：P2 经验只走 P2 的等级与卡队列，P1 不动
+const lv1Before = st.p1.level;
+await page.evaluate(() => window.__grantXpP2(60));
+await page.waitForTimeout(600);
+st = await page.evaluate(() => window.__coopState());
+ok("p2_levels_independently", st.p2.level >= 2 && st.p1.level === lv1Before);
+await page.screenshot({ path: "tests/v-coop-p2card.png" });
+// 选完 P2 自己的升级卡，恢复分屏
+for (let i = 0; i < 6; i++) {
+  await page.keyboard.press("1");
+  await page.waitForTimeout(350);
+}
+st = await page.evaluate(() => window.__coopState());
+ok("p2_cards_picked", st.split === true && st.p2.level >= 2);
+
+// 5b. 方向键仍能移动 P2（分屏下；轮询给足越过障碍物的时间）
 const p2x1 = st.p2.x;
+let p2Moved = 0;
+const samples = [];
 await page.keyboard.down("ArrowRight");
-await page.waitForTimeout(500);
+for (let i = 0; i < 8; i++) {
+  await page.waitForTimeout(250);
+  const s2 = await page.evaluate(() => window.__coopState());
+  p2Moved = s2.p2.x - p2x1;
+  samples.push({ moved: Math.round(p2Moved), down: s2.p2.down, hp: s2.p2.hp, split: s2.split });
+  if (p2Moved > 40) break;
+}
+console.log("p2 poll samples:", JSON.stringify(samples));
 await page.keyboard.up("ArrowRight");
 st = await page.evaluate(() => window.__coopState());
-ok("p2_moves_in_split", st.p2.x > p2x1 + 40);
+p2Moved = st.p2.x - p2x1;
+ok("p2_moves_in_split", p2Moved > 40);
 
 // 5c. 传送回 P1 身边 → 合并
 await page.evaluate(() => window.__teleportP2(-900, 0));
@@ -78,6 +116,42 @@ st = await page.evaluate(() => window.__coopState());
 ok("merge_when_close", st.split === false);
 await page.screenshot({ path: "tests/v-coop-merged.png" });
 
+// 5d. 护甲独立：P1 叠甲不影响 P2 掉血；P2 自己叠甲掉血变少
+// （每次受击间隔 > 无敌帧，避免 takeDamage 返回 0 干扰断言）
+const dropP2 = () => page.evaluate(async () => {
+  const before = window.__coopState().p2.hp;
+  window.__damageP2(30);
+  return before - window.__coopState().p2.hp;
+});
+const d1 = await dropP2();
+await page.waitForTimeout(1200);
+await page.evaluate(() => {
+  const s1 = window.__state();
+  s1.passives.set("armor", { id: "armor", level: 5 });
+  s1.recomputeStats();
+});
+const d2 = await dropP2();
+await page.waitForTimeout(1200);
+ok("p2_armor_independent_of_p1", d1 === 30 && d2 === 30);
+await page.evaluate(() => {
+  const s2 = window.__p2State();
+  s2.passives.set("armor", { id: "armor", level: 5 });
+  s2.recomputeStats();
+});
+const d3 = await dropP2();
+await page.waitForTimeout(1200);
+ok("p2_own_armor_applies", d3 < d1);
+
+// 5e. 血量上限独立成长：P2 叠满生命果实 → P2 上限涨、P1 上限不动
+await page.evaluate(() => {
+  const s2 = window.__p2State();
+  s2.passives.set("vitality", { id: "vitality", level: 5 });
+  s2.recomputeStats();
+});
+st = await page.evaluate(() => window.__coopState());
+ok("p2_maxhp_independent", st.p2.maxHp > st.p1.maxHp);
+ok("p1_maxhp_untouched", st.p1.maxHp === st.p1.hp);
+
 // 6. P1 倒下 → 镜头合并到 P2，游戏未结束
 await page.evaluate(() => window.__killPlayer("p1"));
 await page.waitForTimeout(600);
@@ -85,6 +159,15 @@ st = await page.evaluate(() => window.__coopState());
 ok("p1_down_merges", st.p1.down === true && st.split === false);
 ok("game_still_running", true);
 await page.screenshot({ path: "tests/v-coop-merged.png" });
+
+// 6a. P1 倒下后 P2 仍持续开火（武器源按存活名单注入，另一方不被牵连停火）
+let maxProj = 0;
+for (let i = 0; i < 8; i++) {
+  await page.waitForTimeout(350);
+  const d = await page.evaluate(() => window.__diag.projectiles);
+  maxProj = Math.max(maxProj, d);
+}
+ok("p2_still_fires_after_p1_down", maxProj > 0);
 
 // 7. P2 也倒下 → 结算
 await page.evaluate(() => window.__killPlayer("p2"));

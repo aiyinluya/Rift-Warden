@@ -19,6 +19,8 @@ export interface MinimapData {
   world: { w: number; h: number };
   cam: { x: number; y: number; w: number; h: number };
   player: { x: number; y: number };
+  /** 双人：P2 的位置（存活时），以青色点标记 */
+  mate?: { x: number; y: number } | null;
   boss: { x: number; y: number } | null;
   props: { x: number; y: number; kind: string }[];
 }
@@ -424,7 +426,11 @@ export class HudLayer {
     this.bossFill.width = Math.max(0, 534 * s.bossHp.ratio);
   }
 
-  showLevelUp(choices: UpgradeChoice[], onPick: (c: UpgradeChoice) => void): void {
+  showLevelUp(
+    choices: UpgradeChoice[],
+    onPick: (c: UpgradeChoice) => void,
+    who: "p1" | "p2" = "p1",
+  ): void {
     const container = this.scene.add.container(0, 0).setDepth(100);
     container.add(this.scene.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x05070f, 0.78)
       .setOrigin(0, 0));
@@ -436,9 +442,11 @@ export class HudLayer {
     const lineR = this.scene.add.rectangle(GAME_WIDTH / 2 + 200, 130, 150, 2, 0x6a5cff, 0.6)
       .setOrigin(0, 0.5);
     container.add([lineL, lineR]);
-    container.add(this.scene.add.text(GAME_WIDTH / 2, 118, "等 级 提 升",
+    // 双人：标题标注归属玩家，避免搞不清是谁的升级
+    const ownerTag = who === "p2" ? " · P2" : "";
+    container.add(this.scene.add.text(GAME_WIDTH / 2, 118, `等 级 提 升${ownerTag}`,
       textStyle(36, PALETTE.gold, { fontStyle: "bold" })).setOrigin(0.5));
-    container.add(this.scene.add.text(GAME_WIDTH / 2, 158, "选择一项强化",
+    container.add(this.scene.add.text(GAME_WIDTH / 2, 158, `选择一项强化${who === "p2" ? "（P2）" : ""}`,
       textStyle(16, PALETTE.textDim)).setOrigin(0.5));
 
     const cardW = UI.cardW;
@@ -674,6 +682,8 @@ export class HudLayer {
       hitsTaken: number;
       difficulty: string;
       rating: "S" | "A" | "B" | "C" | "D";
+      /** 双人：双方各自等级；单人/null 时"达成等级"只显示 P1 */
+      coop?: { p1Level: number; p2Level: number } | null;
     },
     onMenu: () => void,
   ): void {
@@ -725,7 +735,12 @@ export class HudLayer {
     // 八维数据：两列。列宽 264×2 + 间距 20 = 548，
     // 面板 620 宽内左右各留 36px 边距（366..630 / 650..914），绝不溢出。
     const rows: [string, string][] = [
-      ["达成等级", `LV ${stats.level}`],
+      [
+        "达成等级",
+        stats.coop
+          ? `P1 LV ${stats.coop.p1Level} · P2 LV ${stats.coop.p2Level}`
+          : `LV ${stats.level}`,
+      ],
       ["总击杀", String(stats.kills)],
       ["拾取宝石", String(stats.gems)],
       ["最高暴击", String(stats.maxCrit)],
@@ -817,11 +832,17 @@ export class HudLayer {
       g.fillTriangle(bx, by - 4, bx + 4, by, bx, by + 4);
       g.fillTriangle(bx, by - 4, bx - 4, by, bx, by + 4);
     }
-    // 玩家：金色亮点
+    // 玩家：金色亮点；双人时 P2 以青色亮点并列标记
     g.fillStyle(0xffd66b, 1);
     g.fillCircle(px(data.player.x), py(data.player.y), 2.6);
     g.lineStyle(1, 0xffffff, 0.9);
     g.strokeCircle(px(data.player.x), py(data.player.y), 3.8);
+    if (data.mate) {
+      g.fillStyle(0x4de8d8, 1);
+      g.fillCircle(px(data.mate.x), py(data.mate.y), 2.6);
+      g.lineStyle(1, 0xffffff, 0.9);
+      g.strokeCircle(px(data.mate.x), py(data.mate.y), 3.8);
+    }
   }
 
   private closePanel(): void {
