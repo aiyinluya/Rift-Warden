@@ -143,23 +143,22 @@ export class HudLayer {
     this.progressFill = s.add.rectangle(GAME_WIDTH / 2 - 80, 50, 0, 5, 0x9d8cff)
       .setOrigin(0, 0).setDepth(HUD_DEPTH + 2);
 
-    // ── 右上：小地图 ──
+    // ── 右上：小地图（面板 12..152，无需标题——内容自解释）──
     s.add.image(GAME_WIDTH - MM_W - 24, 12, "hud_minimap")
       .setOrigin(0, 0).setDepth(HUD_DEPTH);
-    s.add.text(GAME_WIDTH - MM_W - 14, 16, "世 界",
-      pixelTextStyle(7, PALETTE.textFaint)).setOrigin(0, 0).setDepth(HUD_DEPTH + 1);
     this.minimapGfx = s.add.graphics().setDepth(HUD_DEPTH + 1);
 
-    // ── 右上（小地图下方）：击杀 / 金币双芯片，右对齐 ──
-    this.fixed(s.add.image(GAME_WIDTH - 24, 152, "hud_chip").setOrigin(1, 0.5)
+    // ── 右上（小地图下方留 8px 间距）：击杀 / 金币双芯片，右对齐 ──
+    const chipY = 168;
+    this.fixed(s.add.image(GAME_WIDTH - 24, chipY, "hud_chip").setOrigin(1, 0.5)
       .setDepth(HUD_DEPTH));
-    this.goldIcon = s.add.image(GAME_WIDTH - 120, 152, "gold")
+    this.goldIcon = s.add.image(GAME_WIDTH - 120, chipY, "gold")
       .setScale(1.25).setDepth(HUD_DEPTH + 1);
-    this.goldText = s.add.text(GAME_WIDTH - 108, 152, "0",
+    this.goldText = s.add.text(GAME_WIDTH - 108, chipY, "0",
       pixelTextStyle(11, PALETTE.gold)).setOrigin(0, 0.5).setDepth(HUD_DEPTH + 1);
-    this.fixed(s.add.image(GAME_WIDTH - 136, 152, "hud_chip").setOrigin(1, 0.5)
+    this.fixed(s.add.image(GAME_WIDTH - 136, chipY, "hud_chip").setOrigin(1, 0.5)
       .setDepth(HUD_DEPTH));
-    this.killsText = s.add.text(GAME_WIDTH - 146, 152, "",
+    this.killsText = s.add.text(GAME_WIDTH - 146, chipY, "",
       textStyle(15, PALETTE.textDim)).setOrigin(1, 0.5).setDepth(HUD_DEPTH + 1);
 
     // ── 底部：经验条 + 等级徽章 ──
