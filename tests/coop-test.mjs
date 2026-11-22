@@ -114,6 +114,19 @@ st = await page.evaluate(() => window.__coopState());
 p2Moved = st.p2.x - p2x1;
 ok("p2_moves_in_split", p2Moved > 40);
 
+// 5b-2. 分屏态下 P1 移动 → 主相机（左半屏）必须跟随滚动
+// （回归：分屏切换时镜头从中点锚点交接给 P1 的 bug——锚点分屏后冻结，
+//   不交接会导致 P1 移动而左半屏画面冻结不动。P1 向左远离 P2，保持分屏。）
+const w1 = await page.evaluate(() => window.__world());
+await page.keyboard.down("KeyA");
+await page.waitForTimeout(800);
+await page.keyboard.up("KeyA");
+await page.waitForTimeout(400);
+const w2 = await page.evaluate(() => window.__world());
+const s5b2 = await page.evaluate(() => window.__coopState());
+ok("still_split_for_p1_move", s5b2.split === true);
+ok("p1_cam_follows_in_split", w2.cam.x < w1.cam.x - 20);
+
 // 5c. 传送回 P1 身边 → 合并
 await page.evaluate(() => window.__teleportP2(-900, 0));
 await page.waitForTimeout(400);

@@ -917,6 +917,9 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
       this.cameras.main.setViewport(0, 0, GAME_WIDTH / 2, GAME_HEIGHT);
       this.cam2.setViewport(GAME_WIDTH / 2, 0, GAME_WIDTH / 2, GAME_HEIGHT);
       this.cam2.setVisible(true);
+      // 分屏后两侧各自跟人：主相机从中点锚点交还给 P1——锚点只在合并态
+      // 更新位置，若不交接，P1 移动时左半屏画面会冻结不动
+      this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
       if (this.p2) this.cam2.startFollow(this.p2, true, 0.12, 0.12);
     } else {
       this.cameras.main.setViewport(0, 0, GAME_WIDTH, GAME_HEIGHT);
