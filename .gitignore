@@ -7,3 +7,4 @@ tests/*.png
 
 # 字体子集化临时字符表（产物在 public/fonts，需提交；TTF 源保留以便重新生成）
 tools/font-src/glyphs.txt
+tests/_tmp-*.mjs
