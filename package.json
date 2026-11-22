@@ -1,0 +1,43 @@
+{
+  "name": "rift-warden",
+  "version": "2.1.0",
+  "description": "裂隙守望 Rift Warden — 零素材依赖的程序化像素风幸存者like Web 游戏（Phaser 3 + TypeScript + Vite）",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "game",
+    "phaser",
+    "typescript",
+    "vite",
+    "survivors-like",
+    "pixel-art",
+    "procedural",
+    "webgame"
+  ],
+  "homepage": "https://github.com/your-name/rift-warden",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-name/rift-warden.git"
+  },
+  "bugs": {
+    "url": "https://github.com/your-name/rift-warden/issues"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node tests/visual-test.mjs && node tests/menu-test.mjs && node tests/shop-test.mjs && node tests/boss-test.mjs && node tests/evolve-test.mjs && node tests/runstate-test.mjs && node tests/flow-test.mjs && node tests/boss-skills-test.mjs && node tests/world-test.mjs && node tests/click-test.mjs",
+    "test:perf": "node tests/perf-test.mjs --stress",
+    "test:profile": "node tests/profile-test.mjs",
+    "test:prod": "node tests/prod-smoke.mjs",
+    "font:subset": "python tools/subset-font.py"
+  },
+  "dependencies": {
+    "phaser": "^3.80.1"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.1",
+    "typescript": "^5.4.0",
+    "vite": "^5.2.0"
+  }
+}

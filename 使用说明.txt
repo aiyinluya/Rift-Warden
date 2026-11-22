@@ -1,0 +1,62 @@
+═══════════════════════════════════════════════════════════
+  裂隙守望 · Rift Warden  v2.1.0
+  单机 2D 幸存者like 像素 Web 游戏（零外部素材依赖）
+═══════════════════════════════════════════════════════════
+
+【最快上手：玩预构建版（无需安装任何东西）】
+
+  1. 进入 dist/ 目录
+  2. 用任意静态服务器启动，三选一：
+     · Python：      python -m http.server 8080
+     · Node：        npx serve .
+     · VS Code：     装 Live Server 插件，右键 index.html → Open with Live Server
+  3. 浏览器打开 http://localhost:8080 即可游戏
+
+  ※ 为什么需要静态服务器：游戏是 ES Module 页面，
+    直接双击 index.html（file:// 协议）会被浏览器 CORS 拦截。
+    服务器启动后按 F 或点击画面可进入全屏。
+
+【开发模式：改代码 / 跑测试】
+
+  1. 安装依赖（Node.js 18+）：
+     npm install --registry=https://registry.npmjs.org/
+  2. 启动开发服务器：npm run dev     → http://localhost:5173
+  3. 生产构建：       npm run build （输出到 dist/）
+  4. 回归测试：       先 npm run dev，再另开终端 npm test
+  5. 性能剖析：       npm run test:perf / npm run test:profile
+  6. 美术走查：       node tests/art-check.mjs
+
+【游戏玩法】
+
+  · 目标：存活 15 分钟，击败终阶（第 5 阶）裂隙魔像即胜利
+  · 移动：WASD / 方向键（触屏为左下虚拟摇杆）
+  · 攻击：武器自动索敌，无需手动开火
+  · 成长：拾取经验宝石 → 三选一构筑；武器满级+对应被动满级可进化
+  · 难度：主菜单可选 轻松 / 普通 / 困难（自动保存，随时可换）
+  · 养成：金币永久保留，主菜单"永久强化"购买 6 维永久属性
+  · 大世界：4400×3200，四大生物群系（翠影林地/赤岩焦土/幽蓝冰原/虚空裂界），
+    摄像机随时跟随人物；石柱挡子弹、水晶可打碎掉宝石、裂隙会喷怪
+  · 全屏：按 F 键，或 ESC 暂停菜单内"切换全屏"
+  · 存档：IndexedDB + localStorage 双写，金币/强化/最佳纪录关闭浏览器不丢
+
+【目录速览】
+
+  dist/          预构建产物（免安装直接玩）
+  src/           全部源码（TypeScript + Phaser 3）
+  public/fonts/  自托管字体（OFL-1.1 许可，离线可用）
+  tests/         Playwright 无头回归测试（10 项）
+  tools/         字体子集化脚本
+  README.md      详细文档（架构/设计原则/测试矩阵）
+
+【常见问题】
+
+  Q: 双击 index.html 白屏？
+  A: 需要静态服务器（见"最快上手"），file:// 直开被浏览器安全策略拦截。
+  Q: npm install 失败？
+  A: 加 --registry=https://registry.npmjs.org/ 指定公共源。
+  Q: 想要中文界面字体缺失？
+  A: 字体已随包自托管，无需联网；若改了大量文案，运行
+     python tools/subset-font.py 重新裁剪子集（需 Python）。
+
+  技术栈：TypeScript + Vite + Phaser 3 · 程序化像素美术与音频
+  许可：MIT（代码）/ SIL OFL-1.1（字体），详见 LICENSE
