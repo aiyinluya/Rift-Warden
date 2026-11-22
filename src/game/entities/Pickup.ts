@@ -22,6 +22,8 @@ export class Pickup extends Phaser.Physics.Arcade.Sprite
 {
   kind!: PickupKind;
   value = 0;
+  /** 磁吸归属：被谁吸走就归谁结算（双人模式下血球按归属回血） */
+  owner: "p1" | "p2" = "p1";
   private magnetized = false;
   private spinSpeed = 0;
 
@@ -65,7 +67,9 @@ export class Pickup extends Phaser.Physics.Arcade.Sprite
     py: number,
     range: number,
     deltaMs: number,
+    owner: "p1" | "p2" = "p1",
   ): void {
+    this.owner = owner;
     this.angle += this.spinSpeed * (deltaMs / 1000) * 60;
     const dist = Phaser.Math.Distance.Between(this.x, this.y, px, py);
     if (!this.magnetized && dist <= range) this.magnetized = true;

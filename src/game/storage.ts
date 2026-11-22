@@ -15,6 +15,7 @@ export function defaultMeta(): MetaProgress {
     victories: 0,
     difficulty: "normal",
     character: "mage",
+    coOp: false,
   };
 }
 

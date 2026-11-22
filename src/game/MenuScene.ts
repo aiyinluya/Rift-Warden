@@ -331,9 +331,45 @@ export class MenuScene extends Phaser.Scene {
     ]);
     c.add(this.add.text(px, 612, "金币全场通用 · 死亡也会保留",
       textStyle(13, PALETTE.textFaint)).setOrigin(0.5));
-    // ── 角色选择：三选一，决定初始武器与特性（图标+名字单行，特性只给一行）──
+    // ── 模式切换：单人 / 双人合作（双人：左右分屏、方向键操作 P2）──
     this.mainLayer.add(c);
     this.enterIn(c, { fromX: 36, delay: 120 });
+
+    const modeC = this.add.container(0, 0);
+    this.mainLayer.add(modeC);
+    const redrawMode = () => {
+      modeC.removeAll(true);
+      const coOn = this.meta.coOp === true;
+      ([
+        [false, "单 人"],
+        [true, "双 人 合 作"],
+      ] as const).forEach(([on, label], i) => {
+        const x = px + (i - 1) * 190;
+        const selected = coOn === on;
+        const bg = this.add.rectangle(x, 152, 176, 34,
+          selected ? 0x2a3a6e : 0x141b33, selected ? 1 : 0.85)
+          .setStrokeStyle(2, selected ? 0x9d8cff : 0x2f3c66);
+        const name = this.add.text(x, 152, label,
+          textStyle(15, selected ? "#ffffff" : PALETTE.textDim)).setOrigin(0.5);
+        modeC.add([bg, name]);
+        bg.setInteractive({ useHandCursor: true });
+        bg.on("pointerover", () => {
+          if (!selected) {
+            bg.setFillStyle(0x1d2748);
+            this.sfx.uiHover();
+          }
+        });
+        bg.on("pointerout", () => bg.setFillStyle(selected ? 0x2a3a6e : 0x141b33));
+        bg.on("pointerdown", async () => {
+          if (selected) return;
+          this.meta.coOp = on;
+          this.sfx.uiClick();
+          redrawMode();
+          await this.persistMeta();
+        });
+      });
+    };
+    redrawMode();
 
     const charC = this.add.container(0, 0);
     this.mainLayer.add(charC);
@@ -371,13 +407,11 @@ export class MenuScene extends Phaser.Scene {
         });
       });
       const sel = CHARACTERS[current];
-      charC.add(this.add.text(px, 222,
+      charC.add(this.add.text(px, 258,
         `${sel.weaponName} · ${sel.trait}`,
         textStyle(14, PALETTE.gold)).setOrigin(0.5));
     };
     redrawChar();
-    // 分隔线：角色区与难度区之间
-    c.add(this.add.rectangle(px, 252, 372, 1, 0x6a5cff, 0.18));
 
     // ── 难度三行（交互元素独立于面板容器，规避嵌套容器命中问题）──
     const ids: DifficultyId[] = ["easy", "normal", "hard"];
@@ -398,7 +432,7 @@ export class MenuScene extends Phaser.Scene {
       rowC.removeAll(true);
       const current = (this.meta.difficulty ?? "normal") as DifficultyId;
       ids.forEach((id, i) => {
-        const y = 288 + i * 48;
+        const y = 300 + i * 46;
         const selected = current === id;
         const bg = this.add.rectangle(px, y, 372, 42,
           selected ? 0x2a3a6e : 0x141b33, selected ? 1 : 0.85)
@@ -429,7 +463,7 @@ export class MenuScene extends Phaser.Scene {
         });
       });
       // 详情只显示一行：选中档位的效果说明（三行各挂描述太吵）
-      rowC.add(this.add.text(px, 430, tierDesc[current],
+      rowC.add(this.add.text(px, 424, tierDesc[current],
         textStyle(13, PALETTE.textDim)).setOrigin(0.5));
     };
     redraw();

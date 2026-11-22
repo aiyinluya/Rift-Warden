@@ -60,6 +60,12 @@ export class HudLayer {
   private keyHandler?: (e: KeyboardEvent) => void;
   private dangerVignette!: Phaser.GameObjects.Image;
   private minimapGfx!: Phaser.GameObjects.Graphics;
+  private minimapPanel!: Phaser.GameObjects.Image;
+  private progressBg!: Phaser.GameObjects.Rectangle;
+  private timerPanel!: Phaser.GameObjects.Image;
+  private chipImgs: Phaser.GameObjects.Image[] = [];
+  /** 分屏布局：计时器/小地图/芯片收进左半屏 */
+  private splitLayout = false;
   private lastGold = -1;
   private lastXp = -1;
 
@@ -135,10 +141,10 @@ export class HudLayer {
       .setOrigin(0, 0).setDepth(HUD_DEPTH + 3);
 
     // ── 顶部中央：计时 + 整局进度 ──
-    s.add.image(GAME_WIDTH / 2 - 95, 10, "hud_timer").setOrigin(0, 0).setDepth(HUD_DEPTH);
+    this.timerPanel = s.add.image(GAME_WIDTH / 2 - 95, 10, "hud_timer").setOrigin(0, 0).setDepth(HUD_DEPTH);
     this.timerText = s.add.text(GAME_WIDTH / 2, 26, "00:00",
       pixelTextStyle(18, PALETTE.text)).setOrigin(0.5).setDepth(HUD_DEPTH + 1);
-    s.add.rectangle(GAME_WIDTH / 2 - 80, 50, 160, 5, 0x0a0e1e, 0.9)
+    this.progressBg = s.add.rectangle(GAME_WIDTH / 2 - 80, 50, 160, 5, 0x0a0e1e, 0.9)
       .setOrigin(0, 0).setDepth(HUD_DEPTH + 1);
     this.progressFill = s.add.rectangle(GAME_WIDTH / 2 - 80, 50, 0, 5, 0x9d8cff)
       .setOrigin(0, 0).setDepth(HUD_DEPTH + 2);
@@ -146,18 +152,21 @@ export class HudLayer {
     // ── 右上：小地图（面板 12..152，无需标题——内容自解释）──
     s.add.image(GAME_WIDTH - MM_W - 24, 12, "hud_minimap")
       .setOrigin(0, 0).setDepth(HUD_DEPTH);
+    this.minimapPanel = s.add.image(GAME_WIDTH - MM_W - 24, 12, "hud_minimap")
+      .setOrigin(0, 0).setDepth(HUD_DEPTH);
     this.minimapGfx = s.add.graphics().setDepth(HUD_DEPTH + 1);
 
     // ── 右上（小地图下方留 8px 间距）：击杀 / 金币双芯片，右对齐 ──
     const chipY = 168;
-    this.fixed(s.add.image(GAME_WIDTH - 24, chipY, "hud_chip").setOrigin(1, 0.5)
+    const goldChip = this.fixed(s.add.image(GAME_WIDTH - 24, chipY, "hud_chip").setOrigin(1, 0.5)
       .setDepth(HUD_DEPTH));
     this.goldIcon = s.add.image(GAME_WIDTH - 120, chipY, "gold")
       .setScale(1.25).setDepth(HUD_DEPTH + 1);
     this.goldText = s.add.text(GAME_WIDTH - 108, chipY, "0",
       pixelTextStyle(11, PALETTE.gold)).setOrigin(0, 0.5).setDepth(HUD_DEPTH + 1);
-    this.fixed(s.add.image(GAME_WIDTH - 136, chipY, "hud_chip").setOrigin(1, 0.5)
+    const killChip = this.fixed(s.add.image(GAME_WIDTH - 136, chipY, "hud_chip").setOrigin(1, 0.5)
       .setDepth(HUD_DEPTH));
+    this.chipImgs = [goldChip, killChip];
     this.killsText = s.add.text(GAME_WIDTH - 146, chipY, "",
       textStyle(15, PALETTE.textDim)).setOrigin(1, 0.5).setDepth(HUD_DEPTH + 1);
 
@@ -244,6 +253,30 @@ export class HudLayer {
       duration: 170,
       ease: "Back.easeOut",
     });
+  }
+
+  /**
+   * 分屏布局：双人左右分屏时，把居中的计时器移进左半屏中心、
+   * 右上角的小地图与芯片收进左半屏右缘。恢复时全部归位。
+   */
+  setSplitLayout(on: boolean): void {
+    if (this.splitLayout === on) return;
+    this.splitLayout = on;
+    // 居中组 → 分屏时收纳为小号数字（血量面板与小地图之间恰好 84px），
+    // 面板与进度条隐藏；恢复时归位
+    this.timerPanel.setVisible(!on);
+    this.progressBg.setVisible(!on);
+    this.progressFill.setVisible(!on);
+    this.timerText.x = on ? 358 : GAME_WIDTH / 2;
+    this.timerText.setFontSize(on ? 14 : 18);
+    this.comboText.x = on ? GAME_WIDTH / 4 : GAME_WIDTH / 2;
+    // 右对齐组 → 左半屏右缘（右缘 628）
+    const rightEdge = on ? GAME_WIDTH / 2 - 12 : GAME_WIDTH - 12;
+    this.minimapPanel.x = rightEdge - (MM_W + 12);
+    this.chipImgs.forEach((o) => (o.x = rightEdge));
+    this.goldIcon.x = rightEdge - 136;
+    this.goldText.x = rightEdge - 148;
+    this.killsText.x = rightEdge - 152;
   }
 
   /** Boss 降临横幅：红黑面板滑入停留后自动退出 */
@@ -739,7 +772,7 @@ export class HudLayer {
 
   /** 按 120ms 节奏重绘小地图：四群系色块 + 道具点 + 视野框 + Boss/玩家 */
   updateMinimap(data: MinimapData): void {
-    const mmX = GAME_WIDTH - MM_W - 18;
+    const mmX = (this.splitLayout ? GAME_WIDTH / 2 - 12 : GAME_WIDTH - 12) - MM_W - 6;
     const mmY = 34;
     const pad = 8;
     const sx = (MM_W - pad * 2) / data.world.w;

@@ -12,6 +12,8 @@ import { Sfx } from "./Sfx";
 export interface WeaponHost {
   player: Player;
   state: RunState;
+  /** 双人镜像射击源：P2 存活时返回其位置（威力打折扣），否则空数组 */
+  mirrors(): { x: number; y: number; powerMult: number }[];
   fx: Fx;
   sfx: Sfx;
   projectiles: Phaser.Physics.Arcade.Group;
@@ -86,7 +88,8 @@ export class WeaponSystem {
   constructor(private readonly host: WeaponHost) {}
 
   update(deltaMs: number): void {
-    const { state } = this.host;
+    const { state, player } = this.host;
+    const mirrors = this.host.mirrors();
     for (const inst of state.weapons.values()) {
       const r = resolve(inst.id);
       if (!r) continue;
@@ -106,7 +109,7 @@ export class WeaponSystem {
 
       if (r.def.kind === "orbit") {
         // 法球同样吃全局威力系数 WEAPON_POWER，保持与发射型武器同一火力基准；
-        // 进化后用进化武器的主题色（天环圣域为金色）
+        // 进化后用进化武器的主题色（天环圣域为金色）。法球只在 P1 身边环绕，不镜像
         const orbColor = r.evolved ? EVOLUTIONS[inst.id]?.color ?? r.def.color : r.def.color;
         this.updateOrbs(
           def.count + (r.evolved ? 2 : 0),
@@ -116,20 +119,32 @@ export class WeaponSystem {
         continue;
       }
 
-      const remain = (this.timers.get(inst.id) ?? 0) - deltaMs;
-      if (remain > 0) {
-        this.timers.set(inst.id, remain);
-        continue;
+      // 发射源：P1 主体 + 双人模式下的 P2 镜像（各自独立冷却）
+      const sources = [
+        { key: inst.id, x: player.x, y: player.y, powerMult: 1 },
+        ...mirrors.map((m, i) => ({
+          key: `${inst.id}#${i}`,
+          x: m.x,
+          y: m.y,
+          powerMult: m.powerMult,
+        })),
+      ];
+      for (const src of sources) {
+        const remain = (this.timers.get(src.key) ?? 0) - deltaMs;
+        if (remain > 0) {
+          this.timers.set(src.key, remain);
+          continue;
+        }
+        // 迅捷（haste）提高攻击频率，与时漏之沙（cooldownMult）乘法叠加；
+        // 两者缺一都会让对应被动/局外强化变成死属性
+        const cd =
+          (def.cooldown *
+            state.stats.cooldownMult *
+            (r.evolved ? 0.75 : 1)) /
+          Math.max(1, state.stats.haste);
+        this.timers.set(src.key, cd * 1000);
+        this.fire(r.def.kind, def, r.evolved, level - 1, src);
       }
-      // 迅捷（haste）提高攻击频率，与时漏之沙（cooldownMult）乘法叠加；
-      // 两者缺一都会让对应被动/局外强化变成死属性
-      const cd =
-        (def.cooldown *
-          state.stats.cooldownMult *
-          (r.evolved ? 0.75 : 1)) /
-        Math.max(1, state.stats.haste);
-      this.timers.set(inst.id, cd * 1000);
-      this.fire(r.def.kind, def, r.evolved, level - 1);
     }
   }
 
@@ -142,39 +157,47 @@ export class WeaponSystem {
     def: WeaponDef["levels"][number],
     evolved: boolean,
     levelIdx: number,
+    src: { x: number; y: number; powerMult: number },
   ): void {
-    const { player, state } = this.host;
-    // 全局威力系数：整体火力校准，保证"弹幕成河、一路平推"的爽感
-    const dmg = def.power * WEAPON_POWER * this.powerMult() * (evolved ? WEAPON_EVOLVE_POWER : 1);
+    const { state } = this.host;
+    // 全局威力系数：整体火力校准；镜像源（P2）在 src.powerMult 上打折
+    const dmg =
+      def.power *
+      WEAPON_POWER *
+      this.powerMult() *
+      src.powerMult *
+      (evolved ? WEAPON_EVOLVE_POWER : 1);
     const area = state.stats.areaMult * (evolved ? 1.25 : 1);
-    const target = this.host.nearestEnemy(player.x, player.y);
+    const target = this.host.nearestEnemy(src.x, src.y);
 
     switch (kind) {
       case "bolt":
-        this.fireBolts(def, dmg, evolved, target, area);
+        this.fireBolts(def, dmg, evolved, target, area, src);
         break;
       case "knife":
-        this.fireKnives(def, dmg, evolved, target);
+        this.fireKnives(def, dmg, evolved, target, src);
         break;
       case "chain":
-        this.fireChain(def, dmg, evolved, area);
+        this.fireChain(def, dmg, evolved, area, src);
         break;
       case "nova":
-        this.fireNova(def, dmg, evolved, area);
+        this.fireNova(def, dmg, evolved, area, src);
         break;
       case "cross":
-        this.fireCross(def, dmg, evolved, levelIdx);
+        this.fireCross(def, dmg, evolved, levelIdx, src);
         break;
       case "bomb":
-        this.fireBomb(def, dmg, evolved, area);
+        this.fireBomb(def, dmg, evolved, area, src);
         break;
     }
   }
 
-  private aim(target: { x: number; y: number } | null): number {
-    const { player } = this.host;
-    if (!target) return player.flipX ? Math.PI : 0;
-    return Phaser.Math.Angle.Between(player.x, player.y, target.x, target.y);
+  private aim(
+    target: { x: number; y: number } | null,
+    src: { x: number; y: number },
+  ): number {
+    if (!target) return 0;
+    return Phaser.Math.Angle.Between(src.x, src.y, target.x, target.y);
   }
 
   private fireBolts(
@@ -183,9 +206,10 @@ export class WeaponSystem {
     evolved: boolean,
     target: Enemy | null,
     area: number,
+    src: { x: number; y: number },
   ): void {
-    const { player, state } = this.host;
-    const base = this.aim(target);
+    const { state } = this.host;
+    const base = this.aim(target, src);
     const count = def.count + (evolved ? 1 : 0);
     const spread = 0.15;
     for (let i = 0; i < count; i++) {
@@ -202,9 +226,9 @@ export class WeaponSystem {
         color: evolved ? 0x6a5cff : 0x7fd8ff,
         lifeMs: 1500,
         scale: evolved ? 1.8 : 1.15,
-        targetProvider: () => this.host.nearestEnemy(player.x, player.y),
+        targetProvider: () => this.host.nearestEnemy(src.x, src.y),
       };
-      this.host.fireProjectile(player.x, player.y - 4, angle, cfg);
+      this.host.fireProjectile(src.x, src.y - 4, angle, cfg);
     }
     this.host.sfx.shoot("bolt");
   }
@@ -214,9 +238,9 @@ export class WeaponSystem {
     dmg: number,
     evolved: boolean,
     target: Enemy | null,
+    src: { x: number; y: number },
   ): void {
-    const { player } = this.host;
-    const base = this.aim(target);
+    const base = this.aim(target, src);
     const count = def.count + (evolved ? 3 : 0);
     const fan = 0.18;
     for (let i = 0; i < count; i++) {
@@ -235,7 +259,7 @@ export class WeaponSystem {
         targetProvider: () => null,
         scale: evolved ? 1.5 : 1.15,
       };
-      this.host.fireProjectile(player.x, player.y, angle, cfg);
+      this.host.fireProjectile(src.x, src.y, angle, cfg);
     }
     this.host.sfx.shoot("knife");
   }
@@ -245,12 +269,12 @@ export class WeaponSystem {
     dmg: number,
     evolved: boolean,
     area: number,
+    src: { x: number; y: number },
   ): void {
-    const { player } = this.host;
     const jumps = def.count + (evolved ? 5 : 0);
     const hit = new Set<number>();
-    const points: { x: number; y: number }[] = [{ x: player.x, y: player.y - 6 }];
-    let from = { x: player.x, y: player.y };
+    const points: { x: number; y: number }[] = [{ x: src.x, y: src.y - 6 }];
+    let from = { x: src.x, y: src.y };
     // 跳跃搜索半径吃范围加成：范围越大闪电覆盖越广
     const jumpRange = 270 * area;
     for (let i = 0; i < jumps; i++) {
@@ -291,15 +315,16 @@ export class WeaponSystem {
     dmg: number,
     evolved: boolean,
     area: number,
+    src: { x: number; y: number },
   ): void {
-    const { player, fx } = this.host;
+    const { fx } = this.host;
     const rings = def.count + (evolved ? 1 : 0);
     for (let i = 0; i < rings; i++) {
       this.host.player.scene.time.delayedCall(i * 160, () => {
         const radius = (135 + i * 30) * area * (evolved ? 1.4 : 1);
-        fx.novaRing(player.x, player.y, radius, evolved ? 0xff5a3c : 0xff8a4d);
+        fx.novaRing(src.x, src.y, radius, evolved ? 0xff5a3c : 0xff8a4d);
         for (const e of this.host.liveEnemies()) {
-          if (Phaser.Math.Distance.Between(player.x, player.y, e.x, e.y) <= radius) {
+          if (Phaser.Math.Distance.Between(src.x, src.y, e.x, e.y) <= radius) {
             this.host.damageEnemy(e, Math.round(dmg), 40, 40);
           }
         }
@@ -314,8 +339,8 @@ export class WeaponSystem {
     dmg: number,
     evolved: boolean,
     levelIdx: number,
+    src: { x: number; y: number },
   ): void {
-    const { player } = this.host;
     const count = def.count + (evolved ? 4 : 0);
     // 5 级起穿透 +1（与等级描述对应），进化再 +3
     const pierce = 2 + (levelIdx >= 4 ? 1 : 0) + (evolved ? 3 : 0);
@@ -334,9 +359,9 @@ export class WeaponSystem {
         targetProvider: () => null,
         scale: evolved ? 1.5 : 1.2,
       };
-      this.host.fireProjectile(player.x, player.y - 4, angle, cfg);
+      this.host.fireProjectile(src.x, src.y - 4, angle, cfg);
     }
-    this.host.sfx.shoot();
+    this.host.sfx.shoot("cross");
   }
 
   /** 雷爆弹：慢速重型弹体，命中即引发大范围全额爆炸 */
@@ -345,9 +370,9 @@ export class WeaponSystem {
     dmg: number,
     evolved: boolean,
     area: number,
+    src: { x: number; y: number },
   ): void {
-    const { player } = this.host;
-    const base = this.aim(this.host.nearestEnemy(player.x, player.y));
+    const base = this.aim(this.host.nearestEnemy(src.x, src.y), src);
     const count = def.count + (evolved ? 1 : 0);
     // 弹体越多爆炸半径越大（85 + 15×count），范围被动同样生效
     const radius = (85 + def.count * 15) * area * (evolved ? 1.3 : 1);
@@ -367,7 +392,7 @@ export class WeaponSystem {
         scale: evolved ? 2.0 : 1.7,
         targetProvider: () => null,
       };
-      this.host.fireProjectile(player.x, player.y - 4, angle, cfg);
+      this.host.fireProjectile(src.x, src.y - 4, angle, cfg);
     }
     this.host.sfx.shoot("bomb");
   }

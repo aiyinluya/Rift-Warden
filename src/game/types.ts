@@ -130,6 +130,8 @@ export interface MetaProgress {
   difficulty?: string;
   /** 上次选择的角色（缺省视为 mage） */
   character?: string;
+  /** 是否开启本地双人合作 */
+  coOp?: boolean;
 }
 
 declare global {
@@ -158,14 +160,23 @@ declare global {
     __spawnKind?: (kind: string) => void;
     /** 测试用：玩家与最近敌人的中心距离（分离环回归验证） */
     __minEnemyDist?: () => number;
+    /** 测试用：双人模式状态（是否存在 P2 / 是否分屏 / 双方血量） */
+    __coopState?: () => {
+      enabled: boolean;
+      split: boolean;
+      p1: { hp: number; maxHp: number; x: number; y: number; down: boolean };
+      p2: { hp: number; maxHp: number; x: number; y: number; down: boolean } | null;
+    };
+    /** 测试用：直接扣 P2 血量 */
+    __damageP2?: (n: number) => void;
     /** 测试用：拉满指定武器与对应被动，下一次升级必出进化，返回选项 id 顺序 */
     __forceEvolve?: (weaponId?: string) => string[];
     /** 测试用：暴露局内状态机以驱动纯逻辑边界 */
     __state?: () => unknown;
     /** 测试用：直接加经验，返回触发的升级次数 */
     __grantXp?: (amount: number) => number;
-    /** 测试用：触发阵亡 / 胜利结算 */
-    __killPlayer?: () => void;
+    /** 测试用：触发阵亡 / 胜利结算；双人模式下可指定击倒哪名玩家 */
+    __killPlayer?: (who?: "p1" | "p2") => void;
     __winRun?: () => void;
     /** 测试用：压力模式开关，人为拉高刷怪速率模拟后期 */
     __stress?: (on: boolean) => void;

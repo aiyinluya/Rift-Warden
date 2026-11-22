@@ -15,6 +15,11 @@ import {
   COMBO_COLORS,
   CHARACTERS,
   type CharacterId,
+  COOP_MERGE_DIST,
+  COOP_SPLIT_DIST,
+  COOP_ENEMY_HP,
+  COOP_SPAWN_MULT,
+  COOP_MIRROR_POWER,
 } from "./config";
 import { PALETTE } from "./theme";
 import { createCharacterTextures } from "./art/PixelArt";
@@ -90,6 +95,19 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
   private lastFreezeAt = 0;
   private lastPunchAt = 0;
   private zoomTween: Phaser.Tweens.Tween | null = null;
+  // ── 本地双人（方案 C：单世界 + 动态左右分屏）──
+  private coop = false;
+  private p2: Player | null = null;
+  /** P2 独立血池；maxHp 每帧镜像 RunState.stats.maxHp（永久强化/生命果实同步受益） */
+  private p2Hp = 0;
+  private p2Down = false;
+  private p1Down = false;
+  private cam2: Phaser.Cameras.Scene2D.Camera | null = null;
+  /** true = 左右分屏；false = 合并为全屏跟随存活者 */
+  private splitMode = false;
+  private p2HpBar: Phaser.GameObjects.Container | null = null;
+  private p2HpBarFill: Phaser.GameObjects.Rectangle | null = null;
+  private splitLine: Phaser.GameObjects.Rectangle | null = null;
   /** 连杀窗口内的击杀累积与档位进度 */
   private combo = 0;
   private comboTier = -1;
@@ -138,6 +156,15 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
       : "mage";
     this.state = new RunState(this.meta, character);
     this.player = new Player(this, WORLD_WIDTH / 2, WORLD_HEIGHT / 2, CHARACTERS[character].tint);
+    // 双人模式：P2 用方向键，独立血池，初始与 P1 并肩出生
+    this.coop = this.meta.coOp === true;
+    if (this.coop) {
+      this.p2 = new Player(
+        this, WORLD_WIDTH / 2 + 48, WORLD_HEIGHT / 2,
+        CHARACTERS[character].tint, "arrows",
+      );
+      this.p2Hp = this.state.stats.maxHp;
+    }
     this.enemies = this.physics.add.group();
     this.projectiles = this.physics.add.group();
     this.orbs = this.physics.add.group();
@@ -166,9 +193,9 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     this.weapons = new WeaponSystem(this);
     this.bossSkills = new BossSkills(this, {
       getBoss: () => this.boss,
-      getPlayer: () => this.player,
+      getPlayer: () => this.nearestAlivePlayerObj(),
       spawnMinions: (n) => this.spawnMinions(n),
-      hurtPlayer: (amount) => this.damagePlayer(amount),
+      hurtPlayer: (amount) => this.damagePlayer(amount, this.nearestAliveWho()),
       roar: () => this.sfx.bossRoar(),
     });
     this.joystick = new Joystick(this);
@@ -213,8 +240,17 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
       this.onPlayerHit(e as Enemy),
     );
     this.physics.add.overlap(this.player, this.pickups, (_p, k) =>
-      this.onPickup(k as Pickup),
+      this.onPickup(k as Pickup, "p1"),
     );
+    if (this.p2) {
+      this.physics.add.overlap(this.p2, this.enemies, (_p, e) =>
+        this.onPlayerHit(e as Enemy, "p2"),
+      );
+      this.physics.add.overlap(this.p2, this.pickups, (_p, k) =>
+        this.onPickup(k as Pickup, "p2"),
+      );
+      this.physics.add.collider(this.p2, this.worldProps.solidGroup);
+    }
     // 大世界固体：玩家/敌人被石柱与未碎水晶阻挡，投射物命中被吞或打碎水晶
     this.physics.add.collider(this.player, this.worldProps.solidGroup);
     this.physics.add.collider(this.enemies, this.worldProps.solidGroup, (e, s) =>
@@ -236,6 +272,21 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     this.spawnAmbientMotes();
     // 场景淡入：从主菜单/结算过渡更柔和
     this.cameras.main.fadeIn(280, 5, 8, 18);
+
+    // 双人：第二相机（右半视口）+ P2 浮空血条；HUD 只渲染在主相机
+    if (this.coop) {
+      this.cam2 = this.cameras.add(0, 0, GAME_WIDTH, GAME_HEIGHT, false, "p2cam");
+      this.cam2.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+      // 分屏分隔线：只在左右分屏时可见
+      this.splitLine = this.add
+        .rectangle(GAME_WIDTH / 2 - 1, 0, 2, GAME_HEIGHT, 0x0a0e1e, 0.92)
+        .setOrigin(0, 0).setScrollFactor(0).setDepth(46).setVisible(false);
+      this.applyCam2HudIgnores();
+      this.p2HpBar = this.add.container(this.p2!.x, this.p2!.y - 30).setDepth(12);
+      const barBg = this.add.rectangle(0, 0, 52, 7, 0x05070f, 0.85);
+      this.p2HpBarFill = this.add.rectangle(-24, 0, 48, 5, 0x46e6a0).setOrigin(0, 0.5);
+      this.p2HpBar.add([barBg, this.p2HpBarFill]);
+    }
 
     this.input.once("pointerdown", () => {
       this.sfx.unlock();
@@ -349,7 +400,46 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
         return ups;
       };
       // 测试用：触发阵亡结算
-      window.__killPlayer = () => this.finishRun(false);
+      window.__killPlayer = (who: "p1" | "p2" = "p1") => {
+        if (who === "p2" && this.p2) {
+          this.p2Hp = 0;
+          this.playerDown("p2");
+          return;
+        }
+        this.p1Down = true;
+        if (this.coop && this.p2 && !this.p2Down) {
+          // 双人：P1 倒下先合并镜头到 P2，双方皆倒才结算
+          this.setPlayerVisible(this.player, false);
+          this.applyCameraLayout();
+          this.floaters.info(this.p2.x, this.p2.y - 40, "P1 倒下！", "#ff6b66");
+          return;
+        }
+        this.finishRun(false);
+      };
+      window.__damageP2 = (n: number) => {
+        if (!this.p2 || this.p2Down) return;
+        this.damagePlayer(n, "p2");
+      };
+      window.__coopState = () => ({
+        enabled: this.coop,
+        split: this.splitMode,
+        p1: {
+          hp: this.state.stats.hp,
+          maxHp: this.state.stats.maxHp,
+          x: this.player.x,
+          y: this.player.y,
+          down: this.p1Down,
+        },
+        p2: this.p2
+          ? {
+              hp: this.p2Hp,
+              maxHp: this.state.stats.maxHp,
+              x: this.p2.x,
+              y: this.p2.y,
+              down: this.p2Down,
+            }
+          : null,
+      });
       // 测试用：触发胜利结算
       window.__winRun = () => this.finishRun(true);
       window.__perfReport = () => this.perf.report();
@@ -380,8 +470,14 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     this.elapsed += d;
 
     this.perf.measure("player", () => {
-      this.player.update(0, deltaMs, this.state.stats);
-      this.player.setJoystickVector(this.joystick.vector);
+      if (!this.p1Down) {
+        this.player.update(0, deltaMs, this.state.stats);
+        this.player.setJoystickVector(this.joystick.vector);
+      }
+      if (this.p2 && !this.p2Down) {
+        this.p2.update(0, deltaMs, this.state.stats);
+      }
+      this.applyCameraLayout();
     });
     this.perf.measure("spawn", () => {
       this.checkBossSpawn();
@@ -397,7 +493,8 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
       this.enemies.children.iterate((child) => {
         const e = child as Enemy;
         if (e?.active) {
-          e.chase(this.player.x, this.player.y, deltaMs);
+          const t = this.nearestAlivePlayer(e.x, e.y);
+          e.chase(t.x, t.y, deltaMs);
           this.enemyList.push(e);
         }
         return true;
@@ -420,7 +517,8 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
       this.pickups.children.iterate((child) => {
         const k = child as Pickup;
         if (k?.active) {
-          k.updateMagnet(this.player.x, this.player.y, this.state.stats.pickupRange, deltaMs);
+          const t = this.nearestAlivePlayer(k.x, k.y);
+          k.updateMagnet(t.x, t.y, this.state.stats.pickupRange, deltaMs, t.who);
         }
         return true;
       });
@@ -435,6 +533,7 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
           !!this.boss?.active ||
             this.state.stats.hp / this.state.stats.maxHp < 0.35,
         );
+        this.updateP2HpBar();
         this.pushHud();
         const cam = this.cameras.main;
         this.hud.updateMinimap({
@@ -629,12 +728,22 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     const c = enemyCurve(this.elapsed);
     const diff = difficultyOf(this.meta?.difficulty);
     return {
-      hpMult: c.hpMult * diff.hpMult,
+      // 双人：敌人更硬、刷怪更密，两人火力翻倍不等于躺赢
+      hpMult: c.hpMult * diff.hpMult * (this.coop ? COOP_ENEMY_HP : 1),
       speedBonus: c.speedBonus,
       damageMult: c.damageMult * diff.dmgMult,
-      spawnInterval: Math.max(320, c.spawnInterval * diff.spawnMult),
+      spawnInterval: Math.max(
+        320,
+        (c.spawnInterval * diff.spawnMult) / (this.coop ? COOP_SPAWN_MULT : 1),
+      ),
       goldMult: diff.goldMult,
     };
+  }
+
+  /** 双人：P2 作为武器镜像源（威力折扣），阵亡或未开启时为空 */
+  mirrors(): { x: number; y: number; powerMult: number }[] {
+    if (!this.coop || !this.p2 || this.p2Down) return [];
+    return [{ x: this.p2.x, y: this.p2.y, powerMult: COOP_MIRROR_POWER }];
   }
 
   nearestEnemy(x: number, y: number, maxDist = Infinity): Enemy | null {
@@ -653,6 +762,114 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
   fireProjectile(x: number, y: number, angle: number, cfg: ProjectileConfig): void {
     const p = this.projectilePool.obtain();
     p.spawn(x, y, angle, cfg, (proj) => this.projectilePool.release(proj));
+  }
+
+  /** 双人：距 (x,y) 最近的存活玩家（敌人索敌与磁吸共用） */
+  private nearestAlivePlayer(
+    x: number,
+    y: number,
+  ): { x: number; y: number; who: "p1" | "p2" } {
+    const d1 = this.p1Down
+      ? Infinity
+      : Phaser.Math.Distance.Between(x, y, this.player.x, this.player.y);
+    const d2 = this.p2 && !this.p2Down
+      ? Phaser.Math.Distance.Between(x, y, this.p2.x, this.p2.y)
+      : Infinity;
+    return d2 < d1
+      ? { x: this.p2!.x, y: this.p2!.y, who: "p2" }
+      : { x: this.player.x, y: this.player.y, who: "p1" };
+  }
+
+  private nearestAliveWho(): "p1" | "p2" {
+    return this.nearestAlivePlayer(
+      this.boss?.x ?? this.player.x,
+      this.boss?.y ?? this.player.y,
+    ).who;
+  }
+
+  private nearestAlivePlayerObj(): Player {
+    return this.nearestAliveWho() === "p2" && this.p2 ? this.p2 : this.player;
+  }
+
+  /** 双人相机：距离拉开切左右分屏，靠近或有人倒下合并为全屏（滞回防抖） */
+  private applyCameraLayout(): void {
+    if (!this.coop || !this.cam2) return;
+    // 有人倒下：立即合并到存活者视口（不参与距离滞回）
+    const anyoneDown = this.p1Down || this.p2Down;
+    let wantSplit = false;
+    if (!anyoneDown) {
+      const dist = Phaser.Math.Distance.Between(
+        this.player.x, this.player.y,
+        this.p2?.x ?? this.player.x, this.p2?.y ?? this.player.y,
+      );
+      wantSplit = this.splitMode
+        ? dist >= COOP_MERGE_DIST
+        : dist >= COOP_SPLIT_DIST;
+    }
+    if (wantSplit === this.splitMode) return;
+    this.splitMode = wantSplit;
+    this.hud.setSplitLayout(wantSplit);
+    this.splitLine?.setVisible(wantSplit);
+    if (wantSplit) {
+      this.cameras.main.setViewport(0, 0, GAME_WIDTH / 2, GAME_HEIGHT);
+      this.cam2.setViewport(GAME_WIDTH / 2, 0, GAME_WIDTH / 2, GAME_HEIGHT);
+      this.cam2.setVisible(true);
+      if (this.p2) this.cam2.startFollow(this.p2, true, 0.12, 0.12);
+    } else {
+      this.cameras.main.setViewport(0, 0, GAME_WIDTH, GAME_HEIGHT);
+      this.cam2.setVisible(false);
+      const survivor = !this.p1Down ? this.player : this.p2;
+      if (survivor) this.cameras.main.startFollow(survivor, true, 0.12, 0.12);
+    }
+  }
+
+  /** 玩家倒下：隐藏本体与光效、停用碰撞；双人时合并镜头到存活者 */
+  private playerDown(who: "p1" | "p2"): void {
+    const target = who === "p1" ? this.player : this.p2;
+    if (who === "p1") this.p1Down = true;
+    else this.p2Down = true;
+    if (target) {
+      this.setPlayerVisible(target, false);
+      this.floaters.info(target.x, target.y - 40,
+        who === "p1" ? "P1 倒下！" : "P2 倒下！", "#ff6b66");
+    }
+    if (who === "p2") this.p2HpBar?.setVisible(false);
+    this.fx.burst(target?.x ?? 0, target?.y ?? 0, 0xff4d6d, 24, this.burst);
+    this.cameras.main.shake(200, 0.01);
+    this.sfx.defeat();
+    // 存活者接管全部视口（单人模式自然走到结算）
+    if (!this.p1Down || !(!this.p2 || this.p2Down)) this.applyCameraLayout();
+    const bothDown = this.p1Down && (!this.p2 || this.p2Down);
+    if (bothDown) this.finishRun(false);
+  }
+
+  private setPlayerVisible(p: Player | null, v: boolean): void {
+    if (!p) return;
+    p.setVisible(v);
+    const body = p.body as Phaser.Physics.Arcade.Body | null;
+    if (body) body.enable = v;
+    (p.getData("shadow") as Phaser.GameObjects.Ellipse)?.setVisible(v);
+    (p.getData("halo") as Phaser.GameObjects.Image)?.setVisible(v);
+    (p.getData("aura") as Phaser.GameObjects.Arc)?.setVisible(v);
+  }
+
+  private updateP2HpBar(): void {
+    if (!this.p2 || !this.p2HpBar || !this.p2HpBarFill || this.p2Down) return;
+    this.p2HpBar.setPosition(this.p2.x, this.p2.y - 30);
+    const ratio = Phaser.Math.Clamp(
+      this.p2Hp / Math.max(1, this.state.stats.maxHp), 0, 1,
+    );
+    this.p2HpBarFill.width = 48 * ratio;
+  }
+
+  /** 双人第二相机忽略全部屏幕固定 HUD（depth ≥ 44），只渲染世界 */
+  private applyCam2HudIgnores(): void {
+    if (!this.cam2) return;
+    this.children.list.forEach((o) => {
+      if (((o as unknown as { depth: number }).depth ?? 0) >= 44) {
+        this.cam2!.ignore(o);
+      }
+    });
   }
 
   /**
@@ -770,21 +987,30 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     this.fx.impactRing(e.x, e.y, (orb as Orb).color);
   }
 
-  private onPlayerHit(e: Enemy): void {
-    this.damagePlayer(e.contactDamage);
+  private onPlayerHit(e: Enemy, who: "p1" | "p2" = "p1"): void {
+    this.damagePlayer(e.contactDamage, who);
   }
 
   /** 玩家受伤统一入口：接触伤害与 Boss 技能伤害都走这里，共用无敌帧与死亡判定 */
-  private damagePlayer(amount: number): void {
-    const real = this.player.takeDamage(amount, this.state.stats);
+  private damagePlayer(amount: number, who: "p1" | "p2" = "p1"): void {
+    const target = who === "p1" ? this.player : this.p2;
+    if (!target || (who === "p1" ? this.p1Down : this.p2Down)) return;
+    const real = target.takeDamage(amount, this.state.stats.armor);
     if (real <= 0) return;
+    if (who === "p1") {
+      this.state.stats.hp = Math.max(0, this.state.stats.hp - real);
+    } else {
+      this.p2Hp = Math.max(0, this.p2Hp - real);
+    }
     this.state.hitsTaken += 1;
     this.sfx.hurt();
     this.hitStop(40, 200);
     this.cameras.main.shake(130, 0.008);
-    this.fx.burst(this.player.x, this.player.y, 0xff4d6d, 10, this.burst);
+    this.fx.burst(target.x, target.y, 0xff4d6d, 10, this.burst);
     this.pushHud();
-    if (this.state.stats.hp <= 0) this.finishRun(false);
+    if ((who === "p1" ? this.state.stats.hp : this.p2Hp) <= 0) {
+      this.playerDown(who);
+    }
   }
 
   /** Boss 召唤：在 Boss 周围生成当前进度的普通怪，受最大敌人数限制 */
@@ -810,7 +1036,7 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     this.floaters.info(this.boss.x, this.boss.y - 40, "召唤！", "#ff8fb0");
   }
 
-  private onPickup(k: Pickup): void {
+  private onPickup(k: Pickup, who: "p1" | "p2" = "p1"): void {
     if (!k.active) return;
     const { x, y, kind, value } = k;
     this.pickupPool.release(k);
@@ -829,8 +1055,12 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
       this.state.gold += value;
       this.floaters.info(x, y, `+${value}`, PALETTE.gold);
     } else {
-      const heal = Math.min(value, this.state.stats.maxHp - this.state.stats.hp);
-      this.state.stats.hp += heal;
+      // 血球按磁吸归属回血：双人时谁吸到归谁
+      const isP1 = who === "p1" || !this.coop;
+      const cur = isP1 ? this.state.stats.hp : this.p2Hp;
+      const heal = Math.min(value, this.state.stats.maxHp - cur);
+      if (isP1) this.state.stats.hp += heal;
+      else this.p2Hp += heal;
       // 满血时静默吃掉血球，不显示 +0 误导玩家
       if (heal > 0) {
         this.sfx.heal();
@@ -872,6 +1102,7 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
         return this.sfx.muted;
       },
     );
+    this.applyCam2HudIgnores();
   }
 
   private openNextLevelUp(): void {
@@ -887,6 +1118,7 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     this.sfx.levelUp();
     this.fx.levelUpBurst(this.player.x, this.player.y);
     this.hud.showLevelUp(choices, (c) => this.applyChoice(c));
+    this.applyCam2HudIgnores();
     this.pushHud();
   }
 
@@ -966,6 +1198,7 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     this.hitStop(120, 0);
     this.zoomPunch(1.04, 300);
     this.hud.showBossBanner(boss.displayName);
+    this.applyCam2HudIgnores();
     // 飘字是世界空间对象，屏幕居中提示要换算成摄像机中心的世界坐标
     const cam = this.cameras.main;
     this.floaters.info(
@@ -1146,6 +1379,7 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
         );
       },
     );
+    this.applyCam2HudIgnores();
   }
 
   /** 综合胜利与否、击杀、进化、受击给出 S/A/B/C/D 局内评级 */

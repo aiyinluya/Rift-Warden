@@ -136,6 +136,18 @@ export const META_UPGRADES = {
 export const EVO_MAX_LEVEL = 5;
 
 /**
+ * 本地双人（方案 C：单世界 + 动态左右分屏）：
+ * - 两人距离 ≥ SPLIT 切左右双视口，≤ MERGE 合并为全屏（滞回防抖）
+ * - P2 的武器镜像 P1 等级，威力打 MIRROR_POWER 折扣
+ * - 双人时敌人整体强化：血量 ×HP、刷怪密度 ÷SPAWN
+ */
+export const COOP_SPLIT_DIST = 560;
+export const COOP_MERGE_DIST = 480;
+export const COOP_MIRROR_POWER = 0.6;
+export const COOP_ENEMY_HP = 1.6;
+export const COOP_SPAWN_MULT = 1.35;
+
+/**
  * 可选角色：不同角色携带不同初始武器与初始特性。
  * trait 数值与 RunState.baseStatsFromMeta 的角色加成一一对齐。
  */

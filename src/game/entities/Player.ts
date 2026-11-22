@@ -6,20 +6,30 @@ import type { PlayerStats } from "../types";
  * 玩家：负责输入、移动表现、行走动画、受击反馈。
  * 数值全部来自 RunState.stats，本类不持有战斗系数。
  */
+export type PlayerControls = "wasd" | "arrows";
+
 export class Player extends Phaser.Physics.Arcade.Sprite {
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd!: Record<string, Phaser.Input.Keyboard.Key>;
+  private controls: PlayerControls;
   private invulnUntil = 0;
   private animTimer = 0;
   private animFrame = 0;
   private moving = false;
   private joyVector: { x: number; y: number } | null = null;
 
-  constructor(scene: Phaser.Scene, x: number, y: number, tint?: number) {
+  constructor(
+    scene: Phaser.Scene,
+    x: number,
+    y: number,
+    tint?: number,
+    controls: PlayerControls = "wasd",
+  ) {
     super(scene, x, y, "player_0");
     scene.add.existing(this);
     scene.physics.add.existing(this);
     this.setCollideWorldBounds(true);
+    this.controls = controls;
     this.setDepth(10);
     // 32px 高清纹理缩放到约 27px 显示尺寸，保证主角在怪群中醒目
     this.setScale(0.85);
@@ -71,6 +81,31 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     };
   }
 
+  /** 是否响应指针/摇杆兜底输入（只有 P1） */
+  get acceptsPointerInput(): boolean {
+    return this.controls === "wasd";
+  }
+
+  /** 读取自身控制方案的位移意向 */
+  private inputAxes(): { dx: number; dy: number } {
+    if (this.controls === "arrows") {
+      let dx = 0;
+      let dy = 0;
+      if (this.cursors.left.isDown) dx -= 1;
+      if (this.cursors.right.isDown) dx += 1;
+      if (this.cursors.up.isDown) dy -= 1;
+      if (this.cursors.down.isDown) dy += 1;
+      return { dx, dy };
+    }
+    let dx = 0;
+    let dy = 0;
+    if (this.wasd.left.isDown) dx -= 1;
+    if (this.wasd.right.isDown) dx += 1;
+    if (this.wasd.up.isDown) dy -= 1;
+    if (this.wasd.down.isDown) dy += 1;
+    return { dx, dy };
+  }
+
   setJoystickVector(v: { x: number; y: number } | null): void {
     this.joyVector = v;
   }
@@ -79,10 +114,10 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     return this.scene.time.now < this.invulnUntil;
   }
 
-  takeDamage(amount: number, stats: PlayerStats): number {
+  /** 受击：返回实际伤害（护甲减免后），由调用方决定扣谁的血池 */
+  takeDamage(amount: number, armor: number): number {
     if (this.isInvulnerable) return 0;
-    const real = Math.max(1, amount - stats.armor);
-    stats.hp = Math.max(0, stats.hp - real);
+    const real = Math.max(1, amount - armor);
     this.invulnUntil = this.scene.time.now + PLAYER_BASE.invulnMs;
     this.scene.tweens.add({
       targets: this,
@@ -98,21 +133,21 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   }
 
   update(_t: number, deltaMs: number, stats: PlayerStats): void {
-    let dx = 0;
-    let dy = 0;
-    if (this.cursors.left.isDown || this.wasd.left.isDown) dx -= 1;
-    if (this.cursors.right.isDown || this.wasd.right.isDown) dx += 1;
-    if (this.cursors.up.isDown || this.wasd.up.isDown) dy -= 1;
-    if (this.cursors.down.isDown || this.wasd.down.isDown) dy += 1;
+    const axes = this.inputAxes();
+    let dx = axes.dx;
+    let dy = axes.dy;
 
-    if (dx === 0 && dy === 0 && this.joyVector) {
+    if (dx === 0 && dy === 0 && this.acceptsPointerInput && this.joyVector) {
       dx = this.joyVector.x;
       dy = this.joyVector.y;
     }
 
-    // 鼠标/触摸指针移动（无摇杆 UI 时的兜底）
+    // 鼠标/触摸指针移动（无摇杆 UI 时的兜底，仅 P1）
     const pointer = this.scene.input.activePointer;
-    if (dx === 0 && dy === 0 && pointer.isDown && !this.joyVector) {
+    if (
+      dx === 0 && dy === 0 && pointer.isDown && this.acceptsPointerInput &&
+      !this.joyVector
+    ) {
       const pdx = pointer.worldX - this.x;
       const pdy = pointer.worldY - this.y;
       const dist = Math.hypot(pdx, pdy);
