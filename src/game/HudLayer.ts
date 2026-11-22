@@ -62,12 +62,14 @@ export class HudLayer {
   private bossFill!: Phaser.GameObjects.Rectangle;
   private bossName!: Phaser.GameObjects.Text;
   private overlay: Phaser.GameObjects.Container | null = null;
+  /** P2 局部升级卡容器（p2hud 标记豁免 cam2 忽略；对齐相机随分屏/合并切换） */
+  private p2Overlay: Phaser.GameObjects.Container | null = null;
+  private p2KeyHandler?: (e: KeyboardEvent) => void;
   private keyHandler?: (e: KeyboardEvent) => void;
   private dangerVignette!: Phaser.GameObjects.Image;
   /** P2 的低血红晕：与 P1 同款，分屏时渲染在 cam2（p2hud 豁免 ignore） */
   private dangerVignette2!: Phaser.GameObjects.Image;
   private minimapGfx!: Phaser.GameObjects.Graphics;
-  private minimapPanel!: Phaser.GameObjects.Image;
   /** P2 的 HUD：血条面板（与 P1 同款）+ 分屏时右半屏的小地图 */
   private p2Panel!: Phaser.GameObjects.Container;
   private p2HpFill!: Phaser.GameObjects.Rectangle;
@@ -78,8 +80,7 @@ export class HudLayer {
   private p2MapGfx!: Phaser.GameObjects.Graphics;
   private progressBg!: Phaser.GameObjects.Rectangle;
   private timerPanel!: Phaser.GameObjects.Image;
-  private chipImgs: Phaser.GameObjects.Image[] = [];
-  /** 分屏布局：计时器/小地图/芯片收进左半屏 */
+  /** 分屏布局：计时器收进左半屏；P1/P2 专属区固定不动 */
   private splitLayout = false;
   private lastGold = -1;
   private lastXp = -1;
@@ -96,6 +97,23 @@ export class HudLayer {
       if (this.overlay) {
         const cam = scene.cameras.main;
         this.overlay.setPosition(cam.scrollX, cam.scrollY);
+      }
+      // P2 局部升级卡：对齐归属相机（分屏跟 cam2、合并跟主相机），外层 shift
+      // 让卡片屏幕位置恒定在右半屏中心；同时维护主相机的忽略状态（幂等位运算）
+      if (this.p2Overlay) {
+        const cams = scene.cameras;
+        const main = cams.main;
+        const c2 = this.splitLayout && cams.cameras.length > 1
+          ? cams.cameras[1]
+          : main;
+        const shift = this.splitLayout ? 0 : GAME_WIDTH / 2;
+        this.p2Overlay.setPosition(c2.scrollX + shift, c2.scrollY);
+        const go = this.p2Overlay as unknown as { cameraFilter: number };
+        if (this.splitLayout) {
+          if ((go.cameraFilter & main.id) === 0) main.ignore(this.p2Overlay);
+        } else {
+          go.cameraFilter &= ~main.id;
+        }
       }
       // 血条残影逐帧回缩：受伤瞬间主条立刻下降，残影慢半拍追上
       if (this.hpGhost) {
@@ -144,7 +162,7 @@ export class HudLayer {
 
   private build(): void {
     const s = this.scene;
-    // ── 左上：生命面板 ──
+    // ── 左上：P1 专属区（血条面板 + 小地图 + 芯片），合并/分屏都不动 ──
     // 两行式：上行数字（落在深色面板上，绝不遮挡血条本体），
     // 下行血条。此前把数字垫片盖在条尾，满血看起来像没满。
     this.fixed(s.add.image(16, 14, "hud_panel").setOrigin(0, 0).setDepth(HUD_DEPTH));
@@ -163,7 +181,22 @@ export class HudLayer {
     s.add.rectangle(32, 42, 268, 3, 0xffffff, 0.22)
       .setOrigin(0, 0).setDepth(HUD_DEPTH + 3);
 
-    // ── 顶部中央：计时 + 整局进度 ──
+    // P1 小地图：血条面板正下方（内容绘制原点 = 面板 + (6,22)）
+    s.add.image(16, 74, "hud_minimap").setOrigin(0, 0).setDepth(HUD_DEPTH);
+    this.minimapGfx = s.add.graphics().setDepth(HUD_DEPTH + 1);
+
+    // P1 击杀 / 金币芯片：小地图正下方（固定布局，不随分屏切换）
+    const chipY = 74 + MM_H + 12 + 20;
+    s.add.image(224, chipY, "hud_chip").setOrigin(1, 0.5).setDepth(HUD_DEPTH);
+    this.goldIcon = s.add.image(224 - 96, chipY, "gold")
+      .setScale(1.25).setDepth(HUD_DEPTH + 1);
+    this.goldText = s.add.text(224 - 84, chipY, "0",
+      pixelTextStyle(11, PALETTE.gold)).setOrigin(0, 0.5).setDepth(HUD_DEPTH + 1);
+    s.add.image(224 - 112, chipY, "hud_chip").setOrigin(1, 0.5).setDepth(HUD_DEPTH);
+    this.killsText = s.add.text(224 - 122, chipY, "",
+      textStyle(15, PALETTE.textDim)).setOrigin(1, 0.5).setDepth(HUD_DEPTH + 1);
+
+    // ── 顶部中央：计时 + 整局进度（分屏时收进左半屏，见 setSplitLayout）──
     this.timerPanel = s.add.image(GAME_WIDTH / 2 - 95, 10, "hud_timer").setOrigin(0, 0).setDepth(HUD_DEPTH);
     this.timerText = s.add.text(GAME_WIDTH / 2, 26, "00:00",
       pixelTextStyle(18, PALETTE.text)).setOrigin(0.5).setDepth(HUD_DEPTH + 1);
@@ -172,17 +205,10 @@ export class HudLayer {
     this.progressFill = s.add.rectangle(GAME_WIDTH / 2 - 80, 50, 0, 5, 0x9d8cff)
       .setOrigin(0, 0).setDepth(HUD_DEPTH + 2);
 
-    // ── 右上：小地图（面板 12..152，无需标题——内容自解释）──
-    s.add.image(GAME_WIDTH - MM_W - 24, 12, "hud_minimap")
-      .setOrigin(0, 0).setDepth(HUD_DEPTH);
-    this.minimapPanel = s.add.image(GAME_WIDTH - MM_W - 24, 12, "hud_minimap")
-      .setOrigin(0, 0).setDepth(HUD_DEPTH);
-    this.minimapGfx = s.add.graphics().setDepth(HUD_DEPTH + 1);
-
-    // ── P2 生命面板：与 P1 完全同款（数字 + 血条 + 受击残影）。
-    // 合并态排在 P1 正下方，分屏态挪进右半屏（P2 视口小地图下方）；
-    // 打 p2hud 标记，分屏相机不对其 ignore（其余屏幕固定 HUD 均被忽略）──
-    this.p2Panel = s.add.container(16, 74).setDepth(HUD_DEPTH).setVisible(false);
+    // ── P2 生命面板：与 P1 完全同款，固定在右半屏右上（P1 的镜像）。
+    // 打 p2hud 标记：分屏相机不对其 ignore，主相机在分屏时忽略它 ──
+    this.p2Panel = s.add.container(GAME_WIDTH - 16 - 284, 14)
+      .setDepth(HUD_DEPTH).setVisible(false);
     this.p2Panel.setData("p2hud", true);
     const p2bg = s.add.image(0, 0, "hud_panel").setOrigin(0, 0);
     this.p2HpText = s.add.text(286, 16, "", pixelTextStyle(11, "#ffffff"))
@@ -201,26 +227,13 @@ export class HudLayer {
     this.p2Panel.add([p2bg, this.p2HpText, p2Label, p2BarBg,
       this.p2HpGhost, this.p2HpFill, p2Shine]);
 
-    // ── P2 小地图：仅左右分屏时显示在右半屏右缘（与 P1 的镜像对称）──
-    this.p2MapPanel = s.add.image(GAME_WIDTH - 12 - (MM_W + 12), 12, "hud_minimap")
+    // ── P2 小地图：固定在 P2 面板正下方（镜像 P1 布局）──
+    this.p2MapPanel = s.add.image(GAME_WIDTH - 16 - (MM_W + 12), 74, "hud_minimap")
       .setOrigin(0, 0).setDepth(HUD_DEPTH).setVisible(false);
     this.p2MapPanel.setData("p2hud", true);
     this.p2MapGfx = s.add.graphics().setDepth(HUD_DEPTH + 1).setVisible(false);
     this.p2MapGfx.setData("p2hud", true);
 
-    // ── 右上（小地图下方留 8px 间距）：击杀 / 金币双芯片，右对齐 ──
-    const chipY = 168;
-    const goldChip = this.fixed(s.add.image(GAME_WIDTH - 24, chipY, "hud_chip").setOrigin(1, 0.5)
-      .setDepth(HUD_DEPTH));
-    this.goldIcon = s.add.image(GAME_WIDTH - 120, chipY, "gold")
-      .setScale(1.25).setDepth(HUD_DEPTH + 1);
-    this.goldText = s.add.text(GAME_WIDTH - 108, chipY, "0",
-      pixelTextStyle(11, PALETTE.gold)).setOrigin(0, 0.5).setDepth(HUD_DEPTH + 1);
-    const killChip = this.fixed(s.add.image(GAME_WIDTH - 136, chipY, "hud_chip").setOrigin(1, 0.5)
-      .setDepth(HUD_DEPTH));
-    this.chipImgs = [goldChip, killChip];
-    this.killsText = s.add.text(GAME_WIDTH - 146, chipY, "",
-      textStyle(15, PALETTE.textDim)).setOrigin(1, 0.5).setDepth(HUD_DEPTH + 1);
 
     // ── 底部：经验条 + 等级徽章 ──
     s.add.rectangle(0, GAME_HEIGHT - XP_BAR_H, GAME_WIDTH, XP_BAR_H, 0x0a0e1e, 0.96)
@@ -317,48 +330,40 @@ export class HudLayer {
   }
 
   /**
-   * 分屏布局：双人左右分屏时，把居中的计时器移进左半屏中心、
-   * 右上角的小地图与芯片收进左半屏右缘。恢复时全部归位。
+   * 分屏布局切换：P1 专属区（血条/小地图/芯片）固定左半屏不动；
+   * 仅计时器收纳进左半屏、P2 三件套切换 cam2 视口内坐标。
+   * scrollFactor=0 的对象坐标以"各相机视口左上角"为原点：分屏时 cam2
+   * 视口起点在屏幕 x=640，P2 HUD 必须换成 cam2 视口内坐标（否则画到屏幕外），
+   * 并让主相机忽略它们避免在左半屏重复渲染；合并时切回全屏坐标并撤销忽略。
    */
   setSplitLayout(on: boolean): void {
     if (this.splitLayout === on) return;
     this.splitLayout = on;
-    // 居中组 → 分屏时收纳为小号数字（血量面板与小地图之间恰好 84px），
-    // 面板与进度条隐藏；恢复时归位
+    // 计时器：分屏时收纳为小号数字放左半屏；合并时归位顶部中央
     this.timerPanel.setVisible(!on);
     this.progressBg.setVisible(!on);
     this.progressFill.setVisible(!on);
     this.timerText.x = on ? 358 : GAME_WIDTH / 2;
     this.timerText.setFontSize(on ? 14 : 18);
     this.comboText.x = on ? GAME_WIDTH / 4 : GAME_WIDTH / 2;
-    // 右对齐组 → 左半屏右缘（右缘 628）
-    const rightEdge = on ? GAME_WIDTH / 2 - 12 : GAME_WIDTH - 12;
-    this.minimapPanel.x = rightEdge - (MM_W + 12);
-    this.chipImgs.forEach((o) => (o.x = rightEdge));
-    this.goldIcon.x = rightEdge - 136;
-    this.goldText.x = rightEdge - 148;
-    this.killsText.x = rightEdge - 152;
-    // P2 生命面板 / P2 小地图：scrollFactor=0 的对象坐标以"各相机视口左上角"为原点。
-    // 分屏时 cam2 视口起点在屏幕 x=640，必须把 P2 HUD 切换到 cam2 视口内坐标
-    // （否则会被画到屏幕外），并让主相机忽略它们，避免在左半屏重复渲染；
-    // 合并时切回全屏坐标并撤销忽略。
+    // P2 三件套：屏幕目标位置固定（面板右上 / 地图其下），仅坐标系切换
     const main = this.scene.cameras.main;
     const p2HudObjects: Phaser.GameObjects.GameObject[] = [
       this.p2Panel, this.p2MapPanel, this.p2MapGfx,
     ];
     if (on) {
-      this.p2Panel.setPosition(GAME_WIDTH - 16 - 284 - GAME_WIDTH / 2, 12 + MM_H + 20);
-      this.p2MapPanel.setPosition(GAME_WIDTH - 12 - (MM_W + 12) - GAME_WIDTH / 2, 12);
+      this.p2Panel.setPosition(GAME_WIDTH - 16 - 284 - GAME_WIDTH / 2, 14);
+      this.p2MapPanel.setPosition(GAME_WIDTH - 16 - (MM_W + 12) - GAME_WIDTH / 2, 74);
       main.ignore(p2HudObjects);
     } else {
-      this.p2Panel.setPosition(16, 74);
-      this.p2MapPanel.setPosition(GAME_WIDTH - 12 - (MM_W + 12), 12);
+      this.p2Panel.setPosition(GAME_WIDTH - 16 - 284, 14);
+      this.p2MapPanel.setPosition(GAME_WIDTH - 16 - (MM_W + 12), 74);
       const camId = main.id;
       p2HudObjects.forEach((o) => {
         (o as unknown as { cameraFilter: number }).cameraFilter &= ~camId;
       });
     }
-    // P2 小地图：仅分屏时显示在右半屏右缘（与 P1 的镜像对称）；帧内容由 updateMinimap 驱动
+    // P2 小地图：仅分屏时显示；帧内容由 updateMinimap 驱动
     this.p2MapPanel.setVisible(on);
     if (!on) this.p2MapGfx.setVisible(false);
   }
@@ -528,50 +533,91 @@ export class HudLayer {
     choices: UpgradeChoice[],
     onPick: (c: UpgradeChoice) => void,
     who: "p1" | "p2" = "p1",
+    local = false,
+    autoMs = 0,
   ): void {
-    const container = this.scene.add.container(0, 0).setDepth(100);
-    container.add(this.scene.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x05070f, 0.78)
-      .setOrigin(0, 0));
-    const cy = GAME_HEIGHT / 2;
+    const s = this.scene;
+    const isP2 = who === "p2";
+    const container = s.add.container(0, 0).setDepth(100);
+    // 双人局部卡：P2 走专属容器（p2hud 标记豁免 cam2 忽略，对齐归属相机）；
+    // P1 与单人共用主 overlay（cam1 对齐，cam1 视口起点恒为 0，无需 shift）
+    if (local && isP2) {
+      container.setData("p2hud", true);
+      this.p2Overlay = container;
+    } else {
+      this.overlay = container;
+    }
+    // 暗罩：单人全屏重遮罩；双人局部只轻微聚焦，战斗不中断
+    container.add(s.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x05070f,
+      local ? 0.14 : 0.78).setOrigin(0, 0));
+    // 局部卡子坐标以"分屏 cam2 空间"表达：半屏中心恒为 320（P2 卡靠
+    // UPDATE 钩子的 shift 在合并态补 640，屏幕位置仍是右半屏中心 960）
+    const cx = local ? GAME_WIDTH / 4 : GAME_WIDTH / 2;
+    const cy = local ? 430 : GAME_HEIGHT / 2;
+    const scale = local ? 0.62 : 1;
 
-    // 标题装饰线
-    const lineL = this.scene.add.rectangle(GAME_WIDTH / 2 - 200, 130, 150, 2, 0x6a5cff, 0.6)
-      .setOrigin(1, 0.5);
-    const lineR = this.scene.add.rectangle(GAME_WIDTH / 2 + 200, 130, 150, 2, 0x6a5cff, 0.6)
-      .setOrigin(0, 0.5);
-    container.add([lineL, lineR]);
-    // 双人：标题标注归属玩家，避免搞不清是谁的升级
-    const ownerTag = who === "p2" ? " · P2" : "";
-    container.add(this.scene.add.text(GAME_WIDTH / 2, 118, `等 级 提 升${ownerTag}`,
-      textStyle(36, PALETTE.gold, { fontStyle: "bold" })).setOrigin(0.5));
-    container.add(this.scene.add.text(GAME_WIDTH / 2, 158, `选择一项强化${who === "p2" ? "（P2）" : ""}`,
-      textStyle(16, PALETTE.textDim)).setOrigin(0.5));
+    if (local) {
+      container.add(s.add.text(cx, 286, `等 级 提 升 · ${who.toUpperCase()}`,
+        textStyle(20, PALETTE.gold, { fontStyle: "bold" })).setOrigin(0.5));
+      container.add(s.add.text(cx, 312, "选择一项强化（战斗继续）",
+        textStyle(13, PALETTE.textDim)).setOrigin(0.5));
+    } else {
+      // 标题装饰线
+      const lineL = s.add.rectangle(GAME_WIDTH / 2 - 200, 130, 150, 2, 0x6a5cff, 0.6)
+        .setOrigin(1, 0.5);
+      const lineR = s.add.rectangle(GAME_WIDTH / 2 + 200, 130, 150, 2, 0x6a5cff, 0.6)
+        .setOrigin(0, 0.5);
+      container.add([lineL, lineR]);
+      // 双人：标题标注归属玩家，避免搞不清是谁的升级
+      const ownerTag = who === "p2" ? " · P2" : "";
+      container.add(s.add.text(GAME_WIDTH / 2, 118, `等 级 提 升${ownerTag}`,
+        textStyle(36, PALETTE.gold, { fontStyle: "bold" })).setOrigin(0.5));
+      container.add(s.add.text(GAME_WIDTH / 2, 158, "选择一项强化",
+        textStyle(16, PALETTE.textDim)).setOrigin(0.5));
+    }
 
     const cardW = UI.cardW;
     const cardH = UI.cardH;
     const gap = 26;
+    const step = (cardW + gap) * scale;
     choices.forEach((choice, i) => {
-      const x = GAME_WIDTH / 2 + (i - (choices.length - 1) / 2) * (cardW + gap);
-      const y = cy + 22;
-      this.buildCard(container, choice, x, y, cardW, cardH, i, () => pick(choice));
+      const x = cx + (i - (choices.length - 1) / 2) * step;
+      // P2 局部卡的快捷键是 4/5/6（1/2/3 留给 P1，两卡可同时在场）
+      const keyLabel = local && isP2 ? String(i + 4) : undefined;
+      this.buildCard(container, choice, x, cy, cardW, cardH, i,
+        () => pick(choice), scale, keyLabel);
     });
 
+    // 局部卡倒计时：到点由 GameScene 自动随机选卡，期间战斗照常进行
+    if (local && autoMs > 0) {
+      const barY = 566;
+      container.add(s.add.rectangle(cx - 140, barY, 280, 6, 0x0a0e1e, 0.9)
+        .setOrigin(0, 0.5).setStrokeStyle(1, 0x3a4a7a));
+      const fill = s.add.rectangle(cx - 138, barY, 276, 4, 0x9d8cff)
+        .setOrigin(0, 0.5);
+      container.add(fill);
+      s.tweens.add({ targets: fill, width: 0, duration: autoMs, ease: "Linear" });
+      container.add(s.add.text(cx, barY + 16,
+        `${Math.round(autoMs / 1000)} 秒后自动选择（${isP2 ? "按 4/5/6" : "按 1/2/3"}）`,
+        textStyle(12, PALETTE.textDim)).setOrigin(0.5));
+    }
+
     const pick = (c: UpgradeChoice) => {
-      if (!this.overlay) return;
+      if (!this.overlay && !this.p2Overlay) return;
       this.closePanel();
       onPick(c);
     };
 
-    this.keyHandler = (e: KeyboardEvent) => {
-      const map: Record<string, number> = {
-        Digit1: 0, Digit2: 1, Digit3: 2,
-        Numpad1: 0, Numpad2: 1, Numpad3: 2,
-      };
-      const idx = map[e.code];
+    const keyMap: Record<string, number> = local && isP2
+      ? { Digit4: 0, Digit5: 1, Digit6: 2, Numpad4: 0, Numpad5: 1, Numpad6: 2 }
+      : { Digit1: 0, Digit2: 1, Digit3: 2, Numpad1: 0, Numpad2: 1, Numpad3: 2 };
+    const handler = (e: KeyboardEvent) => {
+      const idx = keyMap[e.code];
       if (idx !== undefined && choices[idx]) pick(choices[idx]);
     };
-    this.scene.input.keyboard!.on("keydown", this.keyHandler);
-    this.overlay = container;
+    if (local && isP2) this.p2KeyHandler = handler;
+    else this.keyHandler = handler;
+    s.input.keyboard!.on("keydown", handler);
   }
 
   private buildCard(
@@ -583,10 +629,12 @@ export class HudLayer {
     h: number,
     index: number,
     onClick: () => void,
+    scale = 1,
+    keyLabel?: string,
   ): void {
     const s = this.scene;
     const rarityHex = "#" + choice.color.toString(16).padStart(6, "0");
-    const group = s.add.container(x, y);
+    const group = s.add.container(x, y).setScale(scale);
 
     // 卡片主体（纹理面板 + 稀有度描边 + 辉光）
     const glow = s.add.image(0, 0, "soft_glow")
@@ -635,24 +683,24 @@ export class HudLayer {
         wordWrap: { width: w - 44, useAdvancedWrap: true },
       }))
       .setOrigin(0.5, 0).setDepth(3);
-    // 快捷键徽章
+    // 快捷键徽章（双人局部卡：P2 用 4/5/6，与 P1 的 1/2/3 并存）
     const keyBadge = s.add.circle(0, h / 2 - 26, 13, 0x1a2342, 0.95)
       .setStrokeStyle(1.5, 0x5a6ac4).setDepth(3);
-    const keyText = s.add.text(0, h / 2 - 26, String(index + 1),
+    const keyText = s.add.text(0, h / 2 - 26, keyLabel ?? String(index + 1),
       pixelTextStyle(9, PALETTE.textDim)).setOrigin(0.5).setDepth(4);
 
     group.add([glow, card, rim, band, tag, medallionGlow, medallion, icon, name, desc, keyBadge, keyText]);
     container.add(group);
 
-    // 命中区：用隐形矩形覆盖整卡
-    const hit = s.add.rectangle(x, y, w, h, 0x000000, 0)
+    // 命中区：用隐形矩形覆盖整卡（跟随卡片缩放）
+    const hit = s.add.rectangle(x, y, w * scale, h * scale, 0x000000, 0)
       .setInteractive({ useHandCursor: true });
     hit.on("pointerover", () => {
-      s.tweens.add({ targets: group, scale: 1.045, duration: 130, ease: "Back.easeOut" });
+      s.tweens.add({ targets: group, scale: scale * 1.045, duration: 130, ease: "Back.easeOut" });
       s.tweens.add({ targets: glow, alpha: 0.5, duration: 130 });
     });
     hit.on("pointerout", () => {
-      s.tweens.add({ targets: group, scale: 1, duration: 130 });
+      s.tweens.add({ targets: group, scale: scale, duration: 130 });
       s.tweens.add({ targets: glow, alpha: choice.kind === "evolve" ? 0.4 : 0.2, duration: 130 });
     });
     hit.on("pointerdown", () => {
@@ -883,13 +931,16 @@ export class HudLayer {
     this.overlay = container;
   }
 
-  /** 按 120ms 节奏重绘小地图：P1 一份；分屏时 P2 的那份画在右半屏（各画自己的视野框） */
+  /** 按 120ms 节奏重绘小地图：P1 一份固定在左半屏；分屏时 P2 的那份渲染在右半屏（各画自己的视野框） */
   updateMinimap(p1: MinimapData, p2?: MinimapData): void {
-    const mmX1 = (this.splitLayout ? GAME_WIDTH / 2 - 12 : GAME_WIDTH - 12) - MM_W - 6;
-    this.drawMinimap(this.minimapGfx, p1, mmX1);
+    // 内容绘制原点 = 各自面板位置 + (6,22)；P2 在分屏时用 cam2 视口空间坐标
+    this.drawMinimap(this.minimapGfx, p1, 16 + 6, 74 + 22);
     if (p2 && this.splitLayout) {
-      // P2 小地图的坐标是 cam2 视口空间：屏幕右缘 1066 对应 cam2 空间 1066-640
-      this.drawMinimap(this.p2MapGfx, p2, GAME_WIDTH - 12 - MM_W - 6 - GAME_WIDTH / 2);
+      this.drawMinimap(
+        this.p2MapGfx, p2,
+        GAME_WIDTH - 16 - (MM_W + 12) - GAME_WIDTH / 2 + 6,
+        74 + 22,
+      );
       this.p2MapGfx.setVisible(true);
     } else {
       this.p2MapGfx.setVisible(false);
@@ -901,8 +952,8 @@ export class HudLayer {
     g: Phaser.GameObjects.Graphics,
     data: MinimapData,
     mmX: number,
+    mmY: number,
   ): void {
-    const mmY = 34;
     const pad = 8;
     const sx = (MM_W - pad * 2) / data.world.w;
     const sy = (MM_H - pad * 2) / data.world.h;
@@ -963,15 +1014,21 @@ export class HudLayer {
   private closePanel(): void {
     this.overlay?.destroy();
     this.overlay = null;
+    this.p2Overlay?.destroy();
+    this.p2Overlay = null;
     if (this.keyHandler) {
       this.scene.input.keyboard!.off("keydown", this.keyHandler);
       this.keyHandler = undefined;
+    }
+    if (this.p2KeyHandler) {
+      this.scene.input.keyboard!.off("keydown", this.p2KeyHandler);
+      this.p2KeyHandler = undefined;
     }
   }
 
   /** 关闭暂停面板（ESC 恢复路径使用；按钮路径自行销毁容器） */
   closePauseOverlay(): void {
-    if (this.overlay) this.closePanel();
+    if (this.overlay || this.p2Overlay) this.closePanel();
   }
 
   /** 强制关闭全部模态（升级卡/暂停）：结算屏出现前调用，避免双层叠加 */
@@ -979,8 +1036,8 @@ export class HudLayer {
     this.closePanel();
   }
 
-  /** DEV 断言用：当前是否存在模态覆盖层（暂停/升级卡/结算） */
+  /** DEV 断言用：当前是否存在模态覆盖层（暂停/升级卡/局部卡/结算） */
   hasOverlay(): boolean {
-    return this.overlay !== null;
+    return this.overlay !== null || this.p2Overlay !== null;
   }
 }

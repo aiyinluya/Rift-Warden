@@ -63,29 +63,34 @@ st = await page.evaluate(() => window.__coopState());
 ok("split_when_far", st.split === true && st.p2.x - st.p1.x >= 480);
 await page.screenshot({ path: "tests/v-coop-split.png" });
 
-// 5a. 分屏中弹升级卡 → 视口必须临时合并，卡片完整显示；选完恢复分屏
+// 5a. 分屏中弹升级卡 → 双人改为局部卡：视口保持分屏、游戏不暂停、卡在归属半屏
 await page.evaluate(() => window.__grantXp(60));
 await page.waitForTimeout(600);
 st = await page.evaluate(() => window.__coopState());
-ok("modal_merges_viewport", st.split === false);
+ok("modal_keeps_split", st.split === true);
+// 局部卡不暂停：弹卡期间世界照常运转（敌人数量/时间仍在增长）
+const diag1 = await page.evaluate(() => ({ e: window.__diag.enemies, t: window.__hud.elapsedSec }));
+await page.waitForTimeout(700);
+const diag2 = await page.evaluate(() => ({ e: window.__diag.enemies, t: window.__hud.elapsedSec }));
+ok("modal_does_not_pause", diag2.t > diag1.t);
 await page.screenshot({ path: "tests/v-coop-modal.png" });
 for (let i = 0; i < 6; i++) {
   await page.keyboard.press("1");
   await page.waitForTimeout(350);
 }
 st = await page.evaluate(() => window.__coopState());
-ok("split_restores_after_pick", st.split === true);
+ok("split_unchanged_after_pick", st.split === true);
 
-// 5a-2. P2 独立升级：P2 经验只走 P2 的等级与卡队列，P1 不动
+// 5a-2. P2 独立升级：P2 经验只走 P2 的等级与卡队列，P1 不动；P2 卡用 4/5/6 选
 const lv1Before = st.p1.level;
 await page.evaluate(() => window.__grantXpP2(60));
 await page.waitForTimeout(600);
 st = await page.evaluate(() => window.__coopState());
 ok("p2_levels_independently", st.p2.level >= 2 && st.p1.level === lv1Before);
 await page.screenshot({ path: "tests/v-coop-p2card.png" });
-// 选完 P2 自己的升级卡，恢复分屏
+// 选完 P2 自己的升级卡（按 4），分屏保持
 for (let i = 0; i < 6; i++) {
-  await page.keyboard.press("1");
+  await page.keyboard.press("4");
   await page.waitForTimeout(350);
 }
 st = await page.evaluate(() => window.__coopState());

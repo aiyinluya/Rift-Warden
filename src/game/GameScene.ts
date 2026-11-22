@@ -54,6 +54,8 @@ import { bindFullscreenKey } from "./Fullscreen";
 import type { HudSnapshot, MetaProgress, UpgradeChoice } from "./types";
 
 const MAX_ENEMIES = 120;
+/** 双人局部升级卡的自动选择时限：倒计时结束随机选一张，战斗不中断 */
+const LOCAL_AUTO_PICK_MS = 8000;
 
 export class GameScene extends Phaser.Scene implements WeaponHost {
   player!: Player;
@@ -86,6 +88,8 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
   private bossSkills!: BossSkills;
   private worldProps!: WorldProps;
   private pendingLevelUps = 0;
+  /** 双人局部升级卡的自动选卡定时器（手动选卡/换卡时撤销） */
+  private localAutoPick: Phaser.Time.TimerEvent | null = null;
   /** 最近一次升级卡的选项 id，供 DEV 测试定位进化卡 */
   private lastChoiceIds: string[] = [];
   private meta!: MetaProgress;
@@ -596,8 +600,8 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
         );
         this.updateFloatBars();
         this.pushHud();
-        // 小地图双份：P1 主地图画 cam1 视野框；分屏时给 P2 再画一份（cam2 视野框）。
-        // 视野框用相机真实尺寸（分屏时 cam.width 是半屏宽，不能硬编码全屏）。
+        // 小地图双份：视野框永远以各自玩家为中心（框跟着人走，不跟相机）。
+        // 框尺寸 = 当前视口模式下的等效视野：合并全屏 / 分屏半屏。
         const cam = this.cameras.main;
         const worldData = {
           world: { w: WORLD_WIDTH, h: WORLD_HEIGHT },
@@ -605,11 +609,16 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
           props: this.worldProps.minimapData(),
         };
         const p2Alive = this.coop && this.p2 && !this.p2Down && !this.p1Down;
+        const viewW = this.splitMode ? cam.width : GAME_WIDTH;
+        const viewH = cam.height;
         this.hud.updateMinimap(
           {
             ...worldData,
             cam: {
-              x: cam.scrollX, y: cam.scrollY, w: cam.width, h: cam.height,
+              x: this.player.x - viewW / 2,
+              y: this.player.y - viewH / 2,
+              w: viewW,
+              h: viewH,
             },
             self: { x: this.player.x, y: this.player.y },
             selfColor: 0xffd66b,
@@ -619,8 +628,8 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
             ? {
                 ...worldData,
                 cam: {
-                  x: this.cam2.scrollX,
-                  y: this.cam2.scrollY,
+                  x: this.p2!.x - this.cam2.width / 2,
+                  y: this.p2!.y - this.cam2.height / 2,
                   w: this.cam2.width,
                   h: this.cam2.height,
                 },
@@ -1252,9 +1261,14 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     this.applyCam2HudIgnores();
   }
 
-  /** 弹出下一位有待升级玩家的三选一：P1 优先，双人各自独立成长 */
+  /** 弹出下一位有待升级玩家的三选一：P1 优先，双人各自独立成长。
+   *  双人用局部卡（显示在归属玩家的半屏、游戏不暂停、超时自动选）；
+   *  单人保持全屏卡 + 暂停的原节奏。 */
   private openNextLevelUp(): void {
     if (this.pendingLevelUps <= 0 || this.ended) return;
+    // 双人局部卡期间战斗继续，可能有新升级入队：已有卡在场时先不开新卡，
+    // 等当前卡选完（applyChoice 会排队弹出下一张）
+    if (this.coop && this.hud.hasOverlay()) return;
     // 找出首个有 pending 的存活玩家（P1 优先；倒地玩家的升级作废）
     const p1Pending = this.p1Down ? 0 : this.pendingBy.get("p1") ?? 0;
     const p2Pending = this.p2Down || !this.p2State ? 0 : this.pendingBy.get("p2") ?? 0;
@@ -1281,20 +1295,45 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     }
     const origin = who === "p1" ? this.player : this.p2 ?? this.player;
     this.lastChoiceIds = choices.map((c) => c.id);
-    this.paused = true;
-    this.modalOverride = true;
-    this.applyCameraLayout();
-    this.physics.pause();
+    const local = this.coop;
+    if (!local) {
+      this.paused = true;
+      this.modalOverride = true;
+      this.applyCameraLayout();
+      this.physics.pause();
+    }
     this.sfx.levelUp();
     this.fx.levelUpBurst(origin.x, origin.y);
-    this.hud.showLevelUp(choices, (c) => this.applyChoice(c, who), who);
+    this.hud.showLevelUp(
+      choices,
+      (c) => this.applyChoice(c, who),
+      who,
+      local,
+      LOCAL_AUTO_PICK_MS,
+    );
     this.applyCam2HudIgnores();
+    if (local) {
+      const autoPick = (): void => {
+        if (this.ended) return;
+        // ESC 暂停期间冻结倒计时，恢复后再续
+        if (this.menuPaused) {
+          this.time.delayedCall(500, autoPick);
+          return;
+        }
+        this.localAutoPick = null;
+        const random = choices[Phaser.Math.Between(0, choices.length - 1)];
+        this.applyChoice(random, who);
+      };
+      this.localAutoPick = this.time.delayedCall(LOCAL_AUTO_PICK_MS, autoPick);
+    }
     this.pushHud();
   }
 
   private applyChoice(c: UpgradeChoice, who: "p1" | "p2" = "p1"): void {
     const wasEvo = c.kind === "evolve";
     const anchor = who === "p1" ? this.player : this.p2 ?? this.player;
+    this.localAutoPick?.remove();
+    this.localAutoPick = null;
     c.apply();
     if (wasEvo) {
       // 进化高光时刻：金色闪屏 + 定格 + 金柱冲击环 + 玩家头顶报出进化名
@@ -1316,7 +1355,8 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     this.paused = false;
     this.modalOverride = false;
     this.applyCameraLayout();
-    this.physics.resume();
+    // ESC 暂停期间也能选局部卡（键位仍监听），此时不能误恢复物理
+    if (!this.menuPaused) this.physics.resume();
     this.pushHud();
     if (this.pendingLevelUps > 0) {
       this.time.delayedCall(120, () => this.openNextLevelUp());
