@@ -116,6 +116,24 @@ st = await page.evaluate(() => window.__coopState());
 ok("merge_when_close", st.split === false);
 await page.screenshot({ path: "tests/v-coop-merged.png" });
 
+// 5c-2. 合并视口镜头跟随两人中点：收敛后双方都在屏幕内（P2 不再"失明"）
+await page.waitForTimeout(600);
+const mid = await page.evaluate(() => {
+  const w = window.__world();
+  const c = window.__coopState();
+  const camCx = w.cam.x + 640;
+  const camCy = w.cam.y + 360;
+  return {
+    inP1: Math.abs(w.player.x - camCx) < 620 && Math.abs(w.player.y - camCy) < 340,
+    inP2: Math.abs(c.p2.x - camCx) < 620 && Math.abs(c.p2.y - camCy) < 340,
+  };
+});
+ok("merged_cam_centers_both", mid.inP1 && mid.inP2);
+
+// 5c-3. HUD 快照含 P2（双血条面板的数据源）：血量与 coopState 一致
+const hudP2 = await page.evaluate(() => window.__hud.p2);
+ok("hud_snapshot_has_p2", !!hudP2 && Math.abs(hudP2.hp - st.p2.hp) < 1);
+
 // 5d. 护甲独立：P1 叠甲不影响 P2 掉血；P2 自己叠甲掉血变少
 // （每次受击间隔 > 无敌帧，避免 takeDamage 返回 0 干扰断言）
 const dropP2 = () => page.evaluate(async () => {

@@ -115,9 +115,14 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
   private splitMode = false;
   /** 全局弹窗（升级/暂停/结算）期间强制合并视口，避免内容被分屏线切开 */
   private modalOverride = false;
-  private p2HpBar: Phaser.GameObjects.Container | null = null;
-  private p2HpBarFill: Phaser.GameObjects.Rectangle | null = null;
-  private p2LvText: Phaser.GameObjects.Text | null = null;
+  /** 合并视口的跟随锚点：停在两人中点，保证两位玩家永远同屏可见 */
+  private coopAnchor: Phaser.GameObjects.Container | null = null;
+  /** 头顶浮空血条：P1/P2 同款同尺寸（bg + 主条 + LV），谁倒下隐藏谁的 */
+  private floatBars = new Map<"p1" | "p2", {
+    bar: Phaser.GameObjects.Container;
+    fill: Phaser.GameObjects.Rectangle;
+    lv: Phaser.GameObjects.Text;
+  }>();
   private splitLine: Phaser.GameObjects.Rectangle | null = null;
   /** 连杀窗口内的击杀累积与档位进度 */
   private combo = 0;
@@ -287,7 +292,7 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     // 场景淡入：从主菜单/结算过渡更柔和
     this.cameras.main.fadeIn(280, 5, 8, 18);
 
-    // 双人：第二相机（右半视口）+ P2 浮空血条；HUD 只渲染在主相机
+    // 双人：第二相机（右半视口）+ 双人浮空血条 + 中点跟随锚点；HUD 只渲染在主相机
     if (this.coop) {
       this.cam2 = this.cameras.add(0, 0, GAME_WIDTH, GAME_HEIGHT, false, "p2cam");
       this.cam2.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
@@ -299,12 +304,12 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
         .rectangle(GAME_WIDTH / 2 - 1, 0, 2, GAME_HEIGHT, 0x0a0e1e, 0.92)
         .setOrigin(0, 0).setScrollFactor(0).setDepth(46).setVisible(false);
       this.applyCam2HudIgnores();
-      this.p2HpBar = this.add.container(this.p2!.x, this.p2!.y - 30).setDepth(12);
-      const barBg = this.add.rectangle(0, 0, 52, 7, 0x05070f, 0.85);
-      this.p2HpBarFill = this.add.rectangle(-24, 0, 48, 5, 0x46e6a0).setOrigin(0, 0.5);
-      this.p2LvText = this.add.text(34, 0, "LV 1",
-        pixelTextStyle(8, "#cfe6ff")).setOrigin(0.5).setDepth(12);
-      this.p2HpBar.add([barBg, this.p2HpBarFill, this.p2LvText]);
+      // 合并视口镜头停在两人中点（跟随该锚点），两人都留在屏幕内
+      this.coopAnchor = this.add.container(0, 0).setVisible(false);
+      this.cameras.main.startFollow(this.coopAnchor, true, 0.12, 0.12);
+      // 双人浮空血条：P1/P2 同款同尺寸，出生时并肩也一眼分清各自血量
+      this.floatBars.set("p1", this.makeFloatBar());
+      this.floatBars.set("p2", this.makeFloatBar());
     }
 
     this.input.once("pointerdown", () => {
@@ -518,6 +523,14 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
       if (this.p2 && !this.p2Down && this.p2State) {
         this.p2.update(0, deltaMs, this.p2State.stats);
       }
+      // 合并视口：锚点停在两人中点（下一帧镜头平滑追上），两人都不出屏
+      if (this.coopAnchor && this.p2 && !this.splitMode &&
+        !this.p1Down && !this.p2Down) {
+        this.coopAnchor.setPosition(
+          (this.player.x + this.p2.x) / 2,
+          (this.player.y + this.p2.y) / 2,
+        );
+      }
       this.applyCameraLayout();
     });
     this.perf.measure("spawn", () => {
@@ -581,20 +594,42 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
         this.sfx.setDanger(
           !!this.boss?.active || Math.min(p1Ratio, p2Ratio) < 0.35,
         );
-        this.updateP2HpBar();
+        this.updateFloatBars();
         this.pushHud();
+        // 小地图双份：P1 主地图画 cam1 视野框；分屏时给 P2 再画一份（cam2 视野框）。
+        // 视野框用相机真实尺寸（分屏时 cam.width 是半屏宽，不能硬编码全屏）。
         const cam = this.cameras.main;
-        this.hud.updateMinimap({
+        const worldData = {
           world: { w: WORLD_WIDTH, h: WORLD_HEIGHT },
-          cam: { x: cam.scrollX, y: cam.scrollY, w: GAME_WIDTH, h: GAME_HEIGHT },
-          player: { x: this.player.x, y: this.player.y },
-          mate:
-            this.coop && this.p2 && !this.p2Down && !this.p1Down
-              ? { x: this.p2.x, y: this.p2.y }
-              : null,
           boss: this.boss?.active ? { x: this.boss.x, y: this.boss.y } : null,
           props: this.worldProps.minimapData(),
-        });
+        };
+        const p2Alive = this.coop && this.p2 && !this.p2Down && !this.p1Down;
+        this.hud.updateMinimap(
+          {
+            ...worldData,
+            cam: {
+              x: cam.scrollX, y: cam.scrollY, w: cam.width, h: cam.height,
+            },
+            self: { x: this.player.x, y: this.player.y },
+            selfColor: 0xffd66b,
+            mate: p2Alive ? { x: this.p2!.x, y: this.p2!.y } : null,
+          },
+          this.splitMode && p2Alive && this.cam2
+            ? {
+                ...worldData,
+                cam: {
+                  x: this.cam2.scrollX,
+                  y: this.cam2.scrollY,
+                  w: this.cam2.width,
+                  h: this.cam2.height,
+                },
+                self: { x: this.p2!.x, y: this.p2!.y },
+                selfColor: 0x4de8d8,
+                mate: { x: this.player.x, y: this.player.y },
+              }
+            : undefined,
+        );
       }
     });
     this.perf.tick();
@@ -877,8 +912,14 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     } else {
       this.cameras.main.setViewport(0, 0, GAME_WIDTH, GAME_HEIGHT);
       this.cam2.setVisible(false);
-      const survivor = !this.p1Down ? this.player : this.p2;
-      if (survivor) this.cameras.main.startFollow(survivor, true, 0.12, 0.12);
+      // 合并态镜头规则：两人都活着 → 跟随两人中点锚点（保证同屏可见）；
+      // 有人倒下 → 存活者接管视口（单人模式一直跟 P1）
+      if (this.coopAnchor && !this.p1Down && !this.p2Down) {
+        this.cameras.main.startFollow(this.coopAnchor, true, 0.12, 0.12);
+      } else {
+        const survivor = !this.p1Down ? this.player : this.p2;
+        if (survivor) this.cameras.main.startFollow(survivor, true, 0.12, 0.12);
+      }
     }
   }
 
@@ -894,7 +935,8 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
       // 倒下即停火：清掉该玩家的武器源与法球，避免残影悬空继续输出
       this.weapons.clearSource(who);
     }
-    if (who === "p2") this.p2HpBar?.setVisible(false);
+    if (who === "p2") this.floatBars.get("p2")?.bar.setVisible(false);
+    if (who === "p1") this.floatBars.get("p1")?.bar.setVisible(false);
     this.fx.burst(target?.x ?? 0, target?.y ?? 0, 0xff4d6d, 24, this.burst);
     this.cameras.main.shake(200, 0.01);
     this.sfx.defeat();
@@ -914,24 +956,51 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
     (p.getData("aura") as Phaser.GameObjects.Arc)?.setVisible(v);
   }
 
-  private updateP2HpBar(): void {
-    if (!this.p2 || !this.p2State || !this.p2HpBar || !this.p2HpBarFill || this.p2Down) return;
-    this.p2HpBar.setPosition(this.p2.x, this.p2.y - 30);
-    const ratio = Phaser.Math.Clamp(
-      this.p2State.stats.hp / Math.max(1, this.p2State.stats.maxHp), 0, 1,
-    );
-    this.p2HpBarFill.width = 48 * ratio;
-    if (this.p2LvText) {
-      this.p2LvText.setPosition(this.p2.x + 34, this.p2.y - 30);
-      this.p2LvText.setText(`LV ${this.p2State.level}`);
+  /** 创建一块头顶浮空血条（P1/P2 同款：bg + 主条 + LV 标签） */
+  private makeFloatBar(): {
+    bar: Phaser.GameObjects.Container;
+    fill: Phaser.GameObjects.Rectangle;
+    lv: Phaser.GameObjects.Text;
+  } {
+    const bar = this.add.container(0, 0).setDepth(12);
+    const bg = this.add.rectangle(0, 0, 52, 7, 0x05070f, 0.85);
+    const fill = this.add.rectangle(-24, 0, 48, 5, 0x46e6a0).setOrigin(0, 0.5);
+    const lv = this.add.text(34, 0, "LV 1",
+      pixelTextStyle(8, "#cfe6ff")).setOrigin(0.5).setDepth(12);
+    bar.add([bg, fill, lv]);
+    return { bar, fill, lv };
+  }
+
+  /** 每帧同步两块浮空血条：跟随各自玩家、按各自血量与等级刷新；倒下即隐藏 */
+  private updateFloatBars(): void {
+    for (const [who, b] of this.floatBars) {
+      const st = who === "p1" ? this.state : this.p2State;
+      const pl = who === "p1" ? this.player : this.p2;
+      const down = who === "p1" ? this.p1Down : this.p2Down;
+      if (!st || !pl || down) {
+        b.bar.setVisible(false);
+        continue;
+      }
+      b.bar.setVisible(true);
+      b.bar.setPosition(pl.x, pl.y - 30);
+      const ratio = Phaser.Math.Clamp(
+        st.stats.hp / Math.max(1, st.stats.maxHp), 0, 1,
+      );
+      b.fill.width = 48 * ratio;
+      b.lv.setPosition(pl.x + 34, pl.y - 30);
+      b.lv.setText(`LV ${st.level}`);
     }
   }
 
-  /** 双人第二相机忽略全部屏幕固定 HUD（depth ≥ 44），只渲染世界 */
+  /** 双人第二相机忽略全部屏幕固定 HUD（depth ≥ 44），只渲染世界；
+   *  带 p2hud 标记的 P2 专属 HUD（血条面板/小地图）豁免，分屏时要在右半屏显示 */
   private applyCam2HudIgnores(): void {
     if (!this.cam2) return;
     this.children.list.forEach((o) => {
-      if (((o as unknown as { depth: number }).depth ?? 0) >= 44) {
+      const anyO = o as unknown as {
+        depth: number; getData?: (k: string) => unknown;
+      };
+      if (anyO.depth >= 44 && !anyO.getData?.("p2hud")) {
         this.cam2!.ignore(o);
       }
     });
@@ -1544,6 +1613,14 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
         level: p.level,
       })),
       bossHp: this.bossSnapshot,
+      // 双人：P2 的血量/等级镜像进 HUD（面板与 P1 同款）；单人或倒下为 null
+      p2: this.p2State && !this.p2Down
+        ? {
+            hp: this.p2State.stats.hp,
+            maxHp: this.p2State.stats.maxHp,
+            level: this.p2State.level,
+          }
+        : null,
     };
     window.__hud = snapshot;
     if (import.meta.env.DEV) this.writeDiag();

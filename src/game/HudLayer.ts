@@ -18,8 +18,11 @@ import { toggleFullscreen } from "./Fullscreen";
 export interface MinimapData {
   world: { w: number; h: number };
   cam: { x: number; y: number; w: number; h: number };
-  player: { x: number; y: number };
-  /** 双人：P2 的位置（存活时），以青色点标记 */
+  /** 视口归属玩家的位置（该份地图的主点） */
+  self: { x: number; y: number };
+  /** 主点颜色：P1 金 / P2 青；队友点自动取对比色，两份地图上两人颜色全局一致 */
+  selfColor?: number;
+  /** 队友位置（存活时） */
   mate?: { x: number; y: number } | null;
   boss: { x: number; y: number } | null;
   props: { x: number; y: number; kind: string }[];
@@ -61,8 +64,18 @@ export class HudLayer {
   private overlay: Phaser.GameObjects.Container | null = null;
   private keyHandler?: (e: KeyboardEvent) => void;
   private dangerVignette!: Phaser.GameObjects.Image;
+  /** P2 的低血红晕：与 P1 同款，分屏时渲染在 cam2（p2hud 豁免 ignore） */
+  private dangerVignette2!: Phaser.GameObjects.Image;
   private minimapGfx!: Phaser.GameObjects.Graphics;
   private minimapPanel!: Phaser.GameObjects.Image;
+  /** P2 的 HUD：血条面板（与 P1 同款）+ 分屏时右半屏的小地图 */
+  private p2Panel!: Phaser.GameObjects.Container;
+  private p2HpFill!: Phaser.GameObjects.Rectangle;
+  private p2HpGhost!: Phaser.GameObjects.Rectangle;
+  private p2HpText!: Phaser.GameObjects.Text;
+  private p2GhostTarget = 268;
+  private p2MapPanel!: Phaser.GameObjects.Image;
+  private p2MapGfx!: Phaser.GameObjects.Graphics;
   private progressBg!: Phaser.GameObjects.Rectangle;
   private timerPanel!: Phaser.GameObjects.Image;
   private chipImgs: Phaser.GameObjects.Image[] = [];
@@ -91,6 +104,14 @@ export class HudLayer {
           this.hpGhost.width = this.hpGhostTarget + gap * 0.86;
         } else {
           this.hpGhost.width = this.hpGhostTarget;
+        }
+      }
+      if (this.p2HpGhost) {
+        const gap2 = this.p2HpGhost.width - this.p2GhostTarget;
+        if (gap2 > 0.4) {
+          this.p2HpGhost.width = this.p2GhostTarget + gap2 * 0.86;
+        } else {
+          this.p2HpGhost.width = this.p2GhostTarget;
         }
       }
     });
@@ -130,7 +151,7 @@ export class HudLayer {
     this.hpText = s.add.text(302, 30, "", pixelTextStyle(11, "#ffffff"))
       .setOrigin(1, 0.5).setDepth(HUD_DEPTH + 4);
     this.hpText.setStroke("#12060c", 3);
-    s.add.text(30, 30, "生 命",
+    s.add.text(30, 30, "P1",
       textStyle(11, PALETTE.textDim)).setOrigin(0, 0.5).setDepth(HUD_DEPTH + 4);
     // 血条：外框 + 受击残影（垫底）+ 主条 + 顶部高光
     s.add.rectangle(30, 40, 272, 16, 0x0a0e1e, 0.9)
@@ -157,6 +178,35 @@ export class HudLayer {
     this.minimapPanel = s.add.image(GAME_WIDTH - MM_W - 24, 12, "hud_minimap")
       .setOrigin(0, 0).setDepth(HUD_DEPTH);
     this.minimapGfx = s.add.graphics().setDepth(HUD_DEPTH + 1);
+
+    // ── P2 生命面板：与 P1 完全同款（数字 + 血条 + 受击残影）。
+    // 合并态排在 P1 正下方，分屏态挪进右半屏（P2 视口小地图下方）；
+    // 打 p2hud 标记，分屏相机不对其 ignore（其余屏幕固定 HUD 均被忽略）──
+    this.p2Panel = s.add.container(16, 74).setDepth(HUD_DEPTH).setVisible(false);
+    this.p2Panel.setData("p2hud", true);
+    const p2bg = s.add.image(0, 0, "hud_panel").setOrigin(0, 0);
+    this.p2HpText = s.add.text(286, 16, "", pixelTextStyle(11, "#ffffff"))
+      .setOrigin(1, 0.5);
+    this.p2HpText.setStroke("#12060c", 3);
+    const p2Label = s.add.text(14, 16, "P2",
+      textStyle(11, PALETTE.textDim)).setOrigin(0, 0.5);
+    const p2BarBg = s.add.rectangle(14, 26, 272, 16, 0x0a0e1e, 0.9)
+      .setOrigin(0, 0).setStrokeStyle(1, 0x3a4a7a);
+    this.p2HpGhost = s.add.rectangle(16, 28, 268, 12, 0xffd7a0, 0.85)
+      .setOrigin(0, 0);
+    this.p2HpFill = s.add.rectangle(16, 28, 268, 12,
+      Number(PALETTE.hp.replace("#", "0x"))).setOrigin(0, 0);
+    const p2Shine = s.add.rectangle(16, 28, 268, 3, 0xffffff, 0.22)
+      .setOrigin(0, 0);
+    this.p2Panel.add([p2bg, this.p2HpText, p2Label, p2BarBg,
+      this.p2HpGhost, this.p2HpFill, p2Shine]);
+
+    // ── P2 小地图：仅左右分屏时显示在右半屏右缘（与 P1 的镜像对称）──
+    this.p2MapPanel = s.add.image(GAME_WIDTH - 12 - (MM_W + 12), 12, "hud_minimap")
+      .setOrigin(0, 0).setDepth(HUD_DEPTH).setVisible(false);
+    this.p2MapPanel.setData("p2hud", true);
+    this.p2MapGfx = s.add.graphics().setDepth(HUD_DEPTH + 1).setVisible(false);
+    this.p2MapGfx.setData("p2hud", true);
 
     // ── 右上（小地图下方留 8px 间距）：击杀 / 金币双芯片，右对齐 ──
     const chipY = 168;
@@ -195,7 +245,8 @@ export class HudLayer {
     // ── 武器/被动图标栏 ──
     this.slotBar = s.add.container(0, 0).setDepth(HUD_DEPTH);
 
-    // ── 低血量危险暗角（默认隐藏，updateDanger 控制）──
+    // ── 低血量危险暗角（默认隐藏，updateDanger 控制）；
+    // P2 副本带 p2hud 标记，分屏时 cam2 也要能看到自己的低血预警 ──
     this.dangerVignette = s.add
       .image(0, 0, "danger_vignette")
       .setOrigin(0, 0)
@@ -203,6 +254,14 @@ export class HudLayer {
       .setDepth(44)
       .setScrollFactor(0)
       .setVisible(false);
+    this.dangerVignette2 = s.add
+      .image(0, 0, "danger_vignette")
+      .setOrigin(0, 0)
+      .setDisplaySize(GAME_WIDTH, GAME_HEIGHT)
+      .setDepth(44)
+      .setScrollFactor(0)
+      .setVisible(false);
+    this.dangerVignette2.setData("p2hud", true);
 
     // ── Boss 血条（默认隐藏）──
     this.buildBossBar();
@@ -279,6 +338,29 @@ export class HudLayer {
     this.goldIcon.x = rightEdge - 136;
     this.goldText.x = rightEdge - 148;
     this.killsText.x = rightEdge - 152;
+    // P2 生命面板 / P2 小地图：scrollFactor=0 的对象坐标以"各相机视口左上角"为原点。
+    // 分屏时 cam2 视口起点在屏幕 x=640，必须把 P2 HUD 切换到 cam2 视口内坐标
+    // （否则会被画到屏幕外），并让主相机忽略它们，避免在左半屏重复渲染；
+    // 合并时切回全屏坐标并撤销忽略。
+    const main = this.scene.cameras.main;
+    const p2HudObjects: Phaser.GameObjects.GameObject[] = [
+      this.p2Panel, this.p2MapPanel, this.p2MapGfx,
+    ];
+    if (on) {
+      this.p2Panel.setPosition(GAME_WIDTH - 16 - 284 - GAME_WIDTH / 2, 12 + MM_H + 20);
+      this.p2MapPanel.setPosition(GAME_WIDTH - 12 - (MM_W + 12) - GAME_WIDTH / 2, 12);
+      main.ignore(p2HudObjects);
+    } else {
+      this.p2Panel.setPosition(16, 74);
+      this.p2MapPanel.setPosition(GAME_WIDTH - 12 - (MM_W + 12), 12);
+      const camId = main.id;
+      p2HudObjects.forEach((o) => {
+        (o as unknown as { cameraFilter: number }).cameraFilter &= ~camId;
+      });
+    }
+    // P2 小地图：仅分屏时显示在右半屏右缘（与 P1 的镜像对称）；帧内容由 updateMinimap 驱动
+    this.p2MapPanel.setVisible(on);
+    if (!on) this.p2MapGfx.setVisible(false);
   }
 
   /** Boss 降临横幅：红黑面板滑入停留后自动退出 */
@@ -350,19 +432,34 @@ export class HudLayer {
       });
     }
     this.killsText.setText(`击杀 ${s.kills}`);
+    // P2 生命面板：与 P1 同款更新节奏（数字 + 主条 + 残影），倒下/单人自动隐藏
+    if (s.p2) {
+      this.p2Panel.setVisible(true);
+      const p2Ratio = Math.max(0, s.p2.hp / s.p2.maxHp);
+      this.p2HpFill.width = Math.max(0, 268 * p2Ratio);
+      if (268 * p2Ratio > this.p2HpGhost.width) {
+        this.p2HpGhost.width = 268 * p2Ratio;
+      }
+      this.p2GhostTarget = 268 * p2Ratio;
+      this.p2HpText.setText(`${Math.ceil(s.p2.hp)}/${s.p2.maxHp}`);
+    } else {
+      this.p2Panel.setVisible(false);
+    }
     this.renderSlots(s);
     this.renderBoss(s);
     this.updateDanger(s);
   }
 
-  /** 低血量（<30%）红色边缘脉冲预警，降低莫名暴毙的挫败 */
+  /** 低血量（<30%）红色边缘脉冲预警，降低莫名暴毙的挫败；双人时任一存活玩家低血即触发 */
   private updateDanger(s: HudSnapshot): void {
-    const lowHp = s.hp / s.maxHp < 0.3 && s.hp > 0;
+    const lowHp = (s.hp / s.maxHp < 0.3 && s.hp > 0) ||
+      (!!s.p2 && s.p2.hp > 0 && s.p2.hp / s.p2.maxHp < 0.3);
     this.dangerVignette.setVisible(lowHp);
+    this.dangerVignette2.setVisible(lowHp);
     const tw = this.scene.tweens.getTweensOf(this.dangerVignette);
     if (lowHp && tw.length === 0) {
       this.scene.tweens.add({
-        targets: this.dangerVignette,
+        targets: [this.dangerVignette, this.dangerVignette2],
         alpha: 0.55,
         duration: 480,
         yoyo: true,
@@ -372,6 +469,7 @@ export class HudLayer {
     } else if (!lowHp && tw.length > 0) {
       tw.forEach((t) => t.stop());
       this.dangerVignette.setAlpha(1);
+      this.dangerVignette2.setAlpha(1);
     }
   }
 
@@ -785,16 +883,31 @@ export class HudLayer {
     this.overlay = container;
   }
 
-  /** 按 120ms 节奏重绘小地图：四群系色块 + 道具点 + 视野框 + Boss/玩家 */
-  updateMinimap(data: MinimapData): void {
-    const mmX = (this.splitLayout ? GAME_WIDTH / 2 - 12 : GAME_WIDTH - 12) - MM_W - 6;
+  /** 按 120ms 节奏重绘小地图：P1 一份；分屏时 P2 的那份画在右半屏（各画自己的视野框） */
+  updateMinimap(p1: MinimapData, p2?: MinimapData): void {
+    const mmX1 = (this.splitLayout ? GAME_WIDTH / 2 - 12 : GAME_WIDTH - 12) - MM_W - 6;
+    this.drawMinimap(this.minimapGfx, p1, mmX1);
+    if (p2 && this.splitLayout) {
+      // P2 小地图的坐标是 cam2 视口空间：屏幕右缘 1066 对应 cam2 空间 1066-640
+      this.drawMinimap(this.p2MapGfx, p2, GAME_WIDTH - 12 - MM_W - 6 - GAME_WIDTH / 2);
+      this.p2MapGfx.setVisible(true);
+    } else {
+      this.p2MapGfx.setVisible(false);
+    }
+  }
+
+  /** 单份小地图绘制：四群系色块 + 道具点 + 视野框 + Boss/双玩家点 */
+  private drawMinimap(
+    g: Phaser.GameObjects.Graphics,
+    data: MinimapData,
+    mmX: number,
+  ): void {
     const mmY = 34;
     const pad = 8;
     const sx = (MM_W - pad * 2) / data.world.w;
     const sy = (MM_H - pad * 2) / data.world.h;
     const px = (wx: number) => mmX + pad + wx * sx;
     const py = (wy: number) => mmY + pad + wy * sy;
-    const g = this.minimapGfx;
     g.clear();
     // 四群系色块
     const hw = (data.world.w / 2) * sx;
@@ -832,13 +945,15 @@ export class HudLayer {
       g.fillTriangle(bx, by - 4, bx + 4, by, bx, by + 4);
       g.fillTriangle(bx, by - 4, bx - 4, by, bx, by + 4);
     }
-    // 玩家：金色亮点；双人时 P2 以青色亮点并列标记
-    g.fillStyle(0xffd66b, 1);
-    g.fillCircle(px(data.player.x), py(data.player.y), 2.6);
+    // 双玩家点：P1 金 / P2 青，两份小地图上颜色全局一致（一眼分清谁是谁）
+    const selfColor = data.selfColor ?? 0xffd66b;
+    const mateColor = selfColor === 0x4de8d8 ? 0xffd66b : 0x4de8d8;
+    g.fillStyle(selfColor, 1);
+    g.fillCircle(px(data.self.x), py(data.self.y), 2.6);
     g.lineStyle(1, 0xffffff, 0.9);
-    g.strokeCircle(px(data.player.x), py(data.player.y), 3.8);
+    g.strokeCircle(px(data.self.x), py(data.self.y), 3.8);
     if (data.mate) {
-      g.fillStyle(0x4de8d8, 1);
+      g.fillStyle(mateColor, 1);
       g.fillCircle(px(data.mate.x), py(data.mate.y), 2.6);
       g.lineStyle(1, 0xffffff, 0.9);
       g.strokeCircle(px(data.mate.x), py(data.mate.y), 3.8);
