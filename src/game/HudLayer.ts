@@ -78,6 +78,19 @@ export class HudLayer {
   private p2GhostTarget = 268;
   private p2MapPanel!: Phaser.GameObjects.Image;
   private p2MapGfx!: Phaser.GameObjects.Graphics;
+  /** 局部经验条（跟在各自血条面板正下方）：P1 左、P2 右镜像，双人专用 */
+  private p1XpGroup!: Phaser.GameObjects.Container;
+  private p1XpFill!: Phaser.GameObjects.Rectangle;
+  private p1LvBadge!: Phaser.GameObjects.Text;
+  private p2XpGroup!: Phaser.GameObjects.Container;
+  private p2XpFill!: Phaser.GameObjects.Rectangle;
+  private p2LvBadge!: Phaser.GameObjects.Text;
+  /** P2 的武器/被动图标栏（右半屏底部，p2hud 标记） */
+  private slotBarP2!: Phaser.GameObjects.Container;
+  /** 双人模式隐藏的底部全宽经验条对象组（单人保留原样） */
+  private xpBarParts: (Phaser.GameObjects.GameObject &
+    Phaser.GameObjects.Components.Visible)[] = [];
+  private coopMode = false;
   private progressBg!: Phaser.GameObjects.Rectangle;
   private timerPanel!: Phaser.GameObjects.Image;
   /** 分屏布局：计时器收进左半屏；P1/P2 专属区固定不动 */
@@ -234,21 +247,57 @@ export class HudLayer {
     this.p2MapGfx = s.add.graphics().setDepth(HUD_DEPTH + 1).setVisible(false);
     this.p2MapGfx.setData("p2hud", true);
 
+    // ── 局部经验条：跟在各自血条面板正下方（双人专用，带 LV 徽章）──
+    const xpFillColor = Number(PALETTE.xp.replace("#", "0x"));
+    const makeLocalXpBar = (
+      panelX: number, lvOrigin: number, lvAlign: number,
+    ) => {
+      const g = s.add.container(panelX, 70).setDepth(HUD_DEPTH).setVisible(false);
+      const bg = s.add.rectangle(16, 0, 272, 6, 0x0a0e1e, 0.9)
+        .setOrigin(0, 0.5).setStrokeStyle(1, 0x3a4a7a);
+      const fill = s.add.rectangle(18, 0, 0, 4, xpFillColor)
+        .setOrigin(0, 0.5);
+      const lv = s.add.text(lvOrigin - panelX, 0, "LV 1",
+        pixelTextStyle(8, PALETTE.xp)).setOrigin(lvAlign, 0.5);
+      g.add([bg, fill, lv]);
+      g.setData("p2hud", true);
+      return { group: g, fill, lv };
+    };
+    // P1：血条面板下方，LV 徽章在条右端外
+    const p1Xp = makeLocalXpBar(16, 306, 0);
+    this.p1XpGroup = p1Xp.group;
+    this.p1XpFill = p1Xp.fill;
+    this.p1LvBadge = p1Xp.lv;
+    // P2：镜像血条面板下方，LV 徽章在条左端外
+    const p2Xp = makeLocalXpBar(GAME_WIDTH - 16 - 284, GAME_WIDTH - 16 - 284 - 8, 1);
+    this.p2XpGroup = p2Xp.group;
+    this.p2XpFill = p2Xp.fill;
+    this.p2LvBadge = p2Xp.lv;
 
-    // ── 底部：经验条 + 等级徽章 ──
-    s.add.rectangle(0, GAME_HEIGHT - XP_BAR_H, GAME_WIDTH, XP_BAR_H, 0x0a0e1e, 0.96)
-      .setOrigin(0, 0).setDepth(HUD_DEPTH);
-    s.add.rectangle(0, GAME_HEIGHT - XP_BAR_H, GAME_WIDTH, 1, 0x6a5cff, 0.5)
-      .setOrigin(0, 0).setDepth(HUD_DEPTH + 1);
+    // ── P2 武器/被动图标栏：右半屏底部（p2hud 标记；分屏时切换 cam2 空间坐标）──
+    this.slotBarP2 = s.add.container(0, 0).setDepth(HUD_DEPTH).setVisible(false);
+    this.slotBarP2.setData("p2hud", true);
+
+    // ── 底部：经验条 + 等级徽章（单人专用；双人隐藏，改用上面的局部条）──
+    this.xpBarParts.push(
+      s.add.rectangle(0, GAME_HEIGHT - XP_BAR_H, GAME_WIDTH, XP_BAR_H, 0x0a0e1e, 0.96)
+        .setOrigin(0, 0).setDepth(HUD_DEPTH),
+      s.add.rectangle(0, GAME_HEIGHT - XP_BAR_H, GAME_WIDTH, 1, 0x6a5cff, 0.5)
+        .setOrigin(0, 0).setDepth(HUD_DEPTH + 1),
+    );
     this.xpFill = s.add.rectangle(52, GAME_HEIGHT - XP_BAR_H + 2, 0, XP_BAR_H - 4,
-      Number(PALETTE.xp.replace("#", "0x"))).setOrigin(0, 0).setDepth(HUD_DEPTH + 1);
+      xpFillColor).setOrigin(0, 0).setDepth(HUD_DEPTH + 1);
     this.xpGlow = s.add.image(640, GAME_HEIGHT - XP_BAR_H / 2, "soft_glow")
       .setScale(6, 0.7).setTint(0x46e6a0).setAlpha(0)
       .setBlendMode(Phaser.BlendModes.ADD).setDepth(HUD_DEPTH);
-    s.add.rectangle(4, GAME_HEIGHT - XP_BAR_H + 2, 44, XP_BAR_H - 4, 0x1a2342, 1)
-      .setOrigin(0, 0).setDepth(HUD_DEPTH + 1);
+    this.xpBarParts.push(this.xpFill, this.xpGlow);
+    this.xpBarParts.push(
+      s.add.rectangle(4, GAME_HEIGHT - XP_BAR_H + 2, 44, XP_BAR_H - 4, 0x1a2342, 1)
+        .setOrigin(0, 0).setDepth(HUD_DEPTH + 1),
+    );
     this.levelText = s.add.text(26, GAME_HEIGHT - XP_BAR_H / 2, "LV 1",
       pixelTextStyle(8, PALETTE.xp)).setOrigin(0.5).setDepth(HUD_DEPTH + 2);
+    this.xpBarParts.push(this.levelText);
 
     // 连杀计数：经验条上方居中，杀戮节奏越快字号颜色越凶
     this.comboText = s.add.text(GAME_WIDTH / 2, GAME_HEIGHT - XP_BAR_H - 32, "",
@@ -330,8 +379,22 @@ export class HudLayer {
   }
 
   /**
+   * 双人模式开关：切换经验条显示形态——双人用两条局部条（跟在血条后面，
+   * 各自独立），单人保留底部全宽条的原节奏。在场景创建时调用一次。
+   */
+  setCoopMode(on: boolean): void {
+    this.coopMode = on;
+    this.xpBarParts.forEach((o) => o.setVisible(!on));
+    this.p1XpGroup.setVisible(on);
+    if (on) {
+      // 经验泛光挂在底部条上，双人改为局部条后不再使用
+      this.xpGlow?.setAlpha(0);
+    }
+  }
+
+  /**
    * 分屏布局切换：P1 专属区（血条/小地图/芯片）固定左半屏不动；
-   * 仅计时器收纳进左半屏、P2 三件套切换 cam2 视口内坐标。
+   * 仅计时器收纳进左半屏、P2 专属 HUD 切换 cam2 视口内坐标。
    * scrollFactor=0 的对象坐标以"各相机视口左上角"为原点：分屏时 cam2
    * 视口起点在屏幕 x=640，P2 HUD 必须换成 cam2 视口内坐标（否则画到屏幕外），
    * 并让主相机忽略它们避免在左半屏重复渲染；合并时切回全屏坐标并撤销忽略。
@@ -346,18 +409,23 @@ export class HudLayer {
     this.timerText.x = on ? 358 : GAME_WIDTH / 2;
     this.timerText.setFontSize(on ? 14 : 18);
     this.comboText.x = on ? GAME_WIDTH / 4 : GAME_WIDTH / 2;
-    // P2 三件套：屏幕目标位置固定（面板右上 / 地图其下），仅坐标系切换
+    // P2 专属 HUD：屏幕目标位置固定，仅坐标系切换
     const main = this.scene.cameras.main;
     const p2HudObjects: Phaser.GameObjects.GameObject[] = [
-      this.p2Panel, this.p2MapPanel, this.p2MapGfx,
+      this.p2Panel, this.p2MapPanel, this.p2MapGfx, this.p2XpGroup, this.slotBarP2,
     ];
     if (on) {
       this.p2Panel.setPosition(GAME_WIDTH - 16 - 284 - GAME_WIDTH / 2, 14);
       this.p2MapPanel.setPosition(GAME_WIDTH - 16 - (MM_W + 12) - GAME_WIDTH / 2, 74);
+      // P2 局部经验条与血条面板同宽镜像（cx 不动，仅 x 平移半屏）
+      this.p2XpGroup.setPosition(GAME_WIDTH - 16 - 284 - GAME_WIDTH / 2, 70);
+      this.slotBarP2.x = -GAME_WIDTH / 2;
       main.ignore(p2HudObjects);
     } else {
       this.p2Panel.setPosition(GAME_WIDTH - 16 - 284, 14);
       this.p2MapPanel.setPosition(GAME_WIDTH - 16 - (MM_W + 12), 74);
+      this.p2XpGroup.setPosition(GAME_WIDTH - 16 - 284, 70);
+      this.slotBarP2.x = 0;
       const camId = main.id;
       p2HudObjects.forEach((o) => {
         (o as unknown as { cameraFilter: number }).cameraFilter &= ~camId;
@@ -450,6 +518,20 @@ export class HudLayer {
     } else {
       this.p2Panel.setVisible(false);
     }
+    // 局部经验条：双人时各自跟在血条面板正下方（经验/等级按玩家独立）
+    if (this.coopMode) {
+      this.p1XpFill.width = Math.max(0, 268 * Math.min(1, s.xp / s.xpNext));
+      this.p1LvBadge.setText(`LV ${s.level}`);
+    }
+    if (s.p2) {
+      this.p2XpGroup.setVisible(true);
+      this.slotBarP2.setVisible(true);
+      this.p2XpFill.width = Math.max(0, 268 * Math.min(1, s.p2.xp / s.p2.xpNext));
+      this.p2LvBadge.setText(`LV ${s.p2.level}`);
+    } else {
+      this.p2XpGroup.setVisible(false);
+      this.slotBarP2.setVisible(false);
+    }
     this.renderSlots(s);
     this.renderBoss(s);
     this.updateDanger(s);
@@ -479,7 +561,24 @@ export class HudLayer {
   }
 
   private renderSlots(s: HudSnapshot): void {
-    this.slotBar.removeAll(true);
+    // P1 栏：武器左起、被动右对齐（单人/双人通用，左半屏）
+    this.renderSlotsInto(this.slotBar, s.weapons, s.passives, 0, false);
+    // P2 栏：右半屏镜像，武器左起、被动紧随其后单排（半屏内放得下）
+    if (s.p2) {
+      this.renderSlotsInto(
+        this.slotBarP2, s.p2.weapons, s.p2.passives, GAME_WIDTH / 2, true,
+      );
+    }
+  }
+
+  private renderSlotsInto(
+    bar: Phaser.GameObjects.Container,
+    weapons: { id: string; level: number; maxed: boolean }[],
+    passives: { id: string; level: number }[],
+    offsetX: number,
+    passivesInline: boolean,
+  ): void {
+    bar.removeAll(true);
     const drawSlot = (
       id: string,
       level: number,
@@ -508,15 +607,24 @@ export class HudLayer {
         );
         c.add(dot);
       }
-      this.slotBar.add(c);
+      bar.add(c);
     };
-    s.weapons.forEach((w, i) => {
-      drawSlot(w.id, w.level, w.maxed, 34 + i * (SLOT + 8), false);
+    weapons.forEach((w, i) => {
+      drawSlot(w.id, w.level, w.maxed, offsetX + 34 + i * (SLOT + 8), false);
     });
-    s.passives.forEach((p, i) => {
-      drawSlot(p.id, p.level, p.level >= 5,
-        GAME_WIDTH - 34 - i * (SLOT + 8), true);
-    });
+    if (passivesInline) {
+      // P2 栏：被动紧随武器之后单排（右半屏宽度内放下）
+      const nW = weapons.length;
+      passives.forEach((p, i) => {
+        drawSlot(p.id, p.level, p.level >= 5,
+          offsetX + 34 + (nW + i) * (SLOT + 8) + 10, true);
+      });
+    } else {
+      passives.forEach((p, i) => {
+        drawSlot(p.id, p.level, p.level >= 5,
+          offsetX + GAME_WIDTH - 34 - i * (SLOT + 8), true);
+      });
+    }
   }
 
   private renderBoss(s: HudSnapshot): void {

@@ -311,6 +311,8 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
       // 合并视口镜头停在两人中点（跟随该锚点），两人都留在屏幕内
       this.coopAnchor = this.add.container(0, 0).setVisible(false);
       this.cameras.main.startFollow(this.coopAnchor, true, 0.12, 0.12);
+      // 双人 HUD 形态：经验条改为两条局部条（跟在血条后面）、隐藏底部全宽条
+      this.hud.setCoopMode(true);
       // 双人浮空血条：P1/P2 同款同尺寸，出生时并肩也一眼分清各自血量
       this.floatBars.set("p1", this.makeFloatBar());
       this.floatBars.set("p2", this.makeFloatBar());
@@ -1656,12 +1658,23 @@ export class GameScene extends Phaser.Scene implements WeaponHost {
         level: p.level,
       })),
       bossHp: this.bossSnapshot,
-      // 双人：P2 的血量/等级镜像进 HUD（面板与 P1 同款）；单人或倒下为 null
+      // 双人：P2 状态镜像进 HUD（血条/经验/技能栏与 P1 同款）；单人或倒下为 null
       p2: this.p2State && !this.p2Down
         ? {
             hp: this.p2State.stats.hp,
             maxHp: this.p2State.stats.maxHp,
             level: this.p2State.level,
+            xp: this.p2State.xp,
+            xpNext: this.p2State.xpNext,
+            weapons: [...this.p2State.weapons.values()].map((w) => ({
+              id: w.id,
+              level: w.level,
+              maxed: w.evolved ? w.level >= EVO_MAX_LEVEL : w.level >= 8,
+            })),
+            passives: [...this.p2State.passives.values()].map((p) => ({
+              id: p.id,
+              level: p.level,
+            })),
           }
         : null,
     };

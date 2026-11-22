@@ -116,8 +116,16 @@ export interface HudSnapshot {
   weapons: { id: string; level: number; maxed: boolean }[];
   passives: { id: string; level: number }[];
   bossHp?: { ratio: number; name: string } | null;
-  /** 双人：P2 的血量与等级（HUD 面板与 P1 同款镜像）；单人/倒下时为 null */
-  p2?: { hp: number; maxHp: number; level: number } | null;
+  /** 双人：P2 的状态镜像（血条/经验/技能栏与 P1 同款镜像）；单人/倒下时为 null */
+  p2?: {
+    hp: number;
+    maxHp: number;
+    level: number;
+    xp: number;
+    xpNext: number;
+    weapons: { id: string; level: number; maxed: boolean }[];
+    passives: { id: string; level: number }[];
+  } | null;
 }
 
 /** 局外永久养成（IndexedDB 持久化） */

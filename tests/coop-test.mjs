@@ -151,6 +151,10 @@ ok("merged_cam_centers_both", mid.inP1 && mid.inP2);
 // 5c-3. HUD 快照含 P2（双血条面板的数据源）：血量与 coopState 一致
 const hudP2 = await page.evaluate(() => window.__hud.p2);
 ok("hud_snapshot_has_p2", !!hudP2 && Math.abs(hudP2.hp - st.p2.hp) < 1);
+// 局部经验条/图标栏的数据源：P2 的经验、武器、被动都镜像进快照，等级一致
+ok("hud_p2_xp_mirror",
+  !!hudP2 && typeof hudP2.xp === "number" && hudP2.level === st.p2.level &&
+  Array.isArray(hudP2.weapons) && Array.isArray(hudP2.passives));
 
 // 5d. 护甲独立：P1 叠甲不影响 P2 掉血；P2 自己叠甲掉血变少
 // （每次受击间隔 > 无敌帧，避免 takeDamage 返回 0 干扰断言）
